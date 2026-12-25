@@ -13,15 +13,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -35,12 +39,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.caminata.domain.model.PoiType
 import com.caminata.domain.model.ThemeMode
 import com.caminata.domain.telemetry.TelemetryFormatter
 import com.caminata.ui.session.MapLibreTrackView
 
 @Composable
 fun ExploreScreen(
+    onOpenAr: () -> Unit = {},
     viewModel: ExploreViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -91,6 +97,33 @@ fun ExploreScreen(
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
+            }
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f),
+                onClick = onOpenAr,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ViewInAr,
+                        contentDescription = "Abrir Vista AR",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Vista AR",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
 
@@ -144,7 +177,19 @@ fun ExploreScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            state.nearbyPois.take(6).forEach { poi ->
+                            val prioritizedPois = state.nearbyPois.sortedWith(
+                                compareBy(
+                                    {
+                                        when (it.poiType) {
+                                            PoiType.HIKING_ROUTE, PoiType.VIEWPOINT -> 0
+                                            PoiType.PARK, PoiType.GREENWAY -> 1
+                                            PoiType.WATER -> if (it.name.equals("Fuente", ignoreCase = true)) 3 else 2
+                                        }
+                                    },
+                                    { it.name.equals("Fuente", ignoreCase = true) }
+                                )
+                            )
+                            prioritizedPois.take(8).forEach { poi ->
                                 AssistChip(
                                     onClick = { viewModel.generateCircularRoute(preferredPoi = poi) },
                                     label = { Text(poi.name, maxLines = 1) }

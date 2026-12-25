@@ -230,6 +230,7 @@ class ExploreViewModel @Inject constructor(
                         speedModel = speedModel,
                         fatigue7d = fatigue7d
                     )
+                    sessionController.updatePlannedRoute(plannedRoute.value)
                     statusMessage.value = if (bestResult.fromCache) {
                         "Ruta trazada por calles y senderos reales (caché local)."
                     } else {
@@ -246,6 +247,7 @@ class ExploreViewModel @Inject constructor(
                         preferredPoi = preferredPoi
                     )
                     plannedRoute.value = fallbackRoute
+                    sessionController.updatePlannedRoute(fallbackRoute)
                     statusMessage.value = "Sin conexión: aproximación offline directa (conéctate brevemente para ajustar a calles reales)."
                 }
             } finally {

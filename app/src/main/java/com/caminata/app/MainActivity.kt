@@ -33,6 +33,7 @@ import androidx.navigation.compose.rememberNavController
 import com.caminata.data.local.preferences.AppPreferences
 import com.caminata.data.local.preferences.CaminataPreferences
 import com.caminata.domain.model.ThemeMode
+import com.caminata.ui.ar.ArCameraScreen
 import com.caminata.ui.audio.AudioCoachScreen
 import com.caminata.ui.explore.ExploreScreen
 import com.caminata.ui.history.HistoryScreen
@@ -97,26 +98,29 @@ private fun CaminataAppScaffold() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+    val isFullScreenAr = currentDestination?.route == "ar"
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                AppTab.entries.forEach { tab ->
-                    val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+            if (!isFullScreenAr) {
+                NavigationBar {
+                    AppTab.entries.forEach { tab ->
+                        val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                navController.navigate(tab.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) }
-                    )
+                            },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) }
+                        )
+                    }
                 }
             }
         }
@@ -124,13 +128,20 @@ private fun CaminataAppScaffold() {
         NavHost(
             navController = navController,
             startDestination = AppTab.SESSION.route,
-            modifier = Modifier.padding(innerPadding)
+            modifier = if (isFullScreenAr) Modifier else Modifier.padding(innerPadding)
         ) {
-            composable(AppTab.SESSION.route) { SessionScreen() }
-            composable(AppTab.EXPLORE.route) { ExploreScreen() }
+            composable(AppTab.SESSION.route) {
+                SessionScreen(onOpenAr = { navController.navigate("ar") })
+            }
+            composable(AppTab.EXPLORE.route) {
+                ExploreScreen(onOpenAr = { navController.navigate("ar") })
+            }
             composable(AppTab.AUDIO.route) { AudioCoachScreen() }
             composable(AppTab.HISTORY.route) { HistoryScreen() }
             composable(AppTab.PROFILE.route) { ProfileScreen() }
+            composable("ar") {
+                ArCameraScreen(onClose = { navController.popBackStack() })
+            }
         }
     }
 }
