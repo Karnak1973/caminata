@@ -83,8 +83,7 @@ class ArOverlayProjectorTest {
             isStreetRouted = true
         )
         val targets = ArOverlayProjector.extractRouteTargets(origin, route)
-        assertTrue("Expected at least 2 route waypoints, got ${targets.size}", targets.size >= 2)
-        assertEquals("Siguiente tramo", targets.first().title)
-        assertEquals("Meta de ruta", targets.last().title)
+        assertTrue("Expected at least 1 route target, got ${targets.size}", targets.isNotEmpty())
+        assertEquals("Llegada", targets.last().title)
     }
 }

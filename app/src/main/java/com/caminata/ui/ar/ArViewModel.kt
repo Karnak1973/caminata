@@ -91,7 +91,13 @@ class ArViewModel @Inject constructor(
         val projection = if (userLoc != null) {
             val targets = buildList {
                 if (activeRoute != null) {
-                    addAll(ArOverlayProjector.extractRouteTargets(userLoc, activeRoute))
+                    addAll(
+                        ArOverlayProjector.extractRouteTargets(
+                            userLocation = userLoc,
+                            route = activeRoute,
+                            activeNavigation = telemetry.navigationProgress
+                        )
+                    )
                 }
                 if (!onlyRoute || activeRoute == null) {
                     addAll(pois.map { ArOverlayProjector.fromPoi(it) })

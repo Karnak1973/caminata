@@ -1,5 +1,7 @@
 package com.caminata.domain.model
 
+import com.caminata.domain.routing.NavigationProgress
+
 data class UserProfile(
     val id: Int = 1,
     val heightCm: Float = 170f,
@@ -123,6 +125,7 @@ data class LiveTelemetry(
     val calibratedStrideM: Float? = null,
     val activeChallenge: WalkChallenge? = null,
     val challengeProgress: ChallengeProgress? = null,
+    val navigationProgress: NavigationProgress? = null,
     val isAutoPaused: Boolean = false,
     val autoPauseEnabled: Boolean = true,
     val ttsEnabled: Boolean = true,

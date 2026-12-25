@@ -28,15 +28,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ShareLocation
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TrackChanges
+import androidx.compose.material.icons.filled.TurnLeft
+import androidx.compose.material.icons.filled.TurnRight
+import androidx.compose.material.icons.filled.TurnSharpLeft
+import androidx.compose.material.icons.filled.TurnSharpRight
+import androidx.compose.material.icons.filled.TurnSlightLeft
+import androidx.compose.material.icons.filled.TurnSlightRight
+import androidx.compose.material.icons.filled.UTurnLeft
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -47,6 +56,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -84,6 +94,8 @@ import com.caminata.domain.model.ThemeMode
 import com.caminata.domain.model.TrackingSource
 import com.caminata.domain.model.WalkChallenge
 import com.caminata.domain.model.WalkMode
+import com.caminata.domain.routing.NavigationProgress
+import com.caminata.domain.routing.TurnDirection
 import com.caminata.domain.safety.SafetyShareFormatter
 import com.caminata.domain.telemetry.TelemetryFormatter
 import com.caminata.ui.common.RelativePdrCanvas
@@ -479,6 +491,55 @@ fun SessionScreen(
             ) {
                 // Mode & tracking source selector (locked while session is active)
                 if (telemetry.status == SessionStatus.IDLE || telemetry.status == SessionStatus.FINISHED) {
+                    state.activePlannedRoute?.let { route ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Navigation,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Ruta guiada: ${route.name}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = "${TelemetryFormatter.formatDistanceKm(route.distanceM)} km · Avisos giro a giro en español (es-ES)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { viewModel.clearActiveRoute() },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Quitar ruta guiada",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -556,6 +617,9 @@ fun SessionScreen(
                         )
                     }
                 } else {
+                    telemetry.navigationProgress?.let { nav ->
+                        TurnByTurnBanner(progress = nav)
+                    }
                     Text(
                         text = "${telemetry.mode.displayName} · Objetivo ${telemetry.mode.targetCadenceMinSpm}-${telemetry.mode.targetCadenceMaxSpm} spm",
                         style = MaterialTheme.typography.labelMedium,
@@ -953,6 +1017,69 @@ private fun ChallengeConfigPanel(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
             )
+        }
+    }
+}
+
+@Composable
+private fun TurnByTurnBanner(progress: NavigationProgress) {
+    val bgColor = when {
+        progress.isOffRoute -> MaterialTheme.colorScheme.errorContainer
+        progress.arrived -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+    }
+    val fgColor = when {
+        progress.isOffRoute -> MaterialTheme.colorScheme.onErrorContainer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val icon = when {
+        progress.isOffRoute -> Icons.Default.Warning
+        progress.arrived -> Icons.Default.Flag
+        progress.nextTurn?.direction == TurnDirection.LEFT -> Icons.Default.TurnLeft
+        progress.nextTurn?.direction == TurnDirection.SLIGHT_LEFT -> Icons.Default.TurnSlightLeft
+        progress.nextTurn?.direction == TurnDirection.SHARP_LEFT -> Icons.Default.TurnSharpLeft
+        progress.nextTurn?.direction == TurnDirection.RIGHT -> Icons.Default.TurnRight
+        progress.nextTurn?.direction == TurnDirection.SLIGHT_RIGHT -> Icons.Default.TurnSlightRight
+        progress.nextTurn?.direction == TurnDirection.SHARP_RIGHT -> Icons.Default.TurnSharpRight
+        progress.nextTurn?.direction == TurnDirection.U_TURN -> Icons.Default.UTurnLeft
+        else -> Icons.Default.Navigation
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (progress.isOffRoute) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = progress.instructionText,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = fgColor,
+                    maxLines = 1
+                )
+                val remText = if (progress.arrived) {
+                    progress.routeName
+                } else {
+                    "Faltan ${TelemetryFormatter.formatDistanceKm(progress.remainingRouteDistanceM)} km · ${progress.routeName}"
+                }
+                Text(
+                    text = remText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fgColor.copy(alpha = 0.78f),
+                    maxLines = 1
+                )
+            }
         }
     }
 }

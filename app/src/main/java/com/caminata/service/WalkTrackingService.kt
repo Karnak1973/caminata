@@ -37,6 +37,7 @@ import com.caminata.domain.repository.HeartRateSource
 import com.caminata.domain.repository.MlStateRepository
 import com.caminata.domain.repository.UserProfileRepository
 import com.caminata.domain.repository.WalkRepository
+import com.caminata.domain.routing.TurnByTurnNavigator
 import com.caminata.domain.telemetry.AutoPauseDetector
 import com.caminata.domain.telemetry.AutoPauseTransition
 import com.caminata.domain.telemetry.PdrNavigator
@@ -67,6 +68,7 @@ class WalkTrackingService : LifecycleService() {
 
     private val accumulator = SessionMetricsAccumulator()
     private val autoPauseDetector = AutoPauseDetector()
+    private val turnByTurnNavigator = TurnByTurnNavigator()
     private val coachingEngine = CoachingEngine()
     private val challengeCoach = ChallengeCoach()
     private val fatigueCurveAnalyzer = FatigueCurveAnalyzer()
@@ -205,6 +207,12 @@ class WalkTrackingService : LifecycleService() {
             )
             coachingEngine.reset()
             challengeCoach.reset()
+            val plannedRoute = controller.activePlannedRoute.value
+            if (plannedRoute != null) {
+                turnByTurnNavigator.startRoute(plannedRoute)
+            } else {
+                turnByTurnNavigator.clear()
+            }
             coachingEngine.configureMl(
                 effortModel = effortModel,
                 fatigueDropKm = fatiguePlan.fatigueDropKm
@@ -447,13 +455,31 @@ class WalkTrackingService : LifecycleService() {
         timestampMs: Long,
         speakCue: Boolean
     ): com.caminata.domain.model.LiveTelemetry {
-        val challenge = activeChallenge ?: return telemetry
+        var result = telemetry
+
+        // Evaluate turn-by-turn navigation when following a planned/imported route
+        val loc = telemetry.currentLatLon
+        if (loc != null && turnByTurnNavigator.hasActiveRoute()) {
+            turnByTurnNavigator.evaluate(
+                userLocation = loc,
+                timestampMs = timestampMs,
+                ttsEnabled = ttsEnabled && speakCue
+            )?.let { navEval ->
+                result = result.copy(navigationProgress = navEval.progress)
+                navEval.cue?.let { cue ->
+                    controller.postCueMessage(cue.message)
+                    speakCoachingCue(cue.message, timestampMs, bypassGap = true)
+                }
+            }
+        }
+
+        val challenge = activeChallenge ?: return result
         val evaluation = challengeCoach.evaluate(
             challenge = challenge,
-            distanceM = telemetry.totalDistanceM,
-            elapsedSec = telemetry.movingDurationSec,
-            currentSpeedMps = telemetry.currentSpeedMps,
-            currentCadenceSpm = telemetry.currentCadenceSpm,
+            distanceM = result.totalDistanceM,
+            elapsedSec = result.movingDurationSec,
+            currentSpeedMps = result.currentSpeedMps,
+            currentCadenceSpm = result.currentCadenceSpm,
             timestampMs = timestampMs,
             ttsEnabled = ttsEnabled && speakCue,
             baseStrideMeters = currentStrideMeters
@@ -462,7 +488,7 @@ class WalkTrackingService : LifecycleService() {
             controller.postCueMessage(cue.message)
             speakCoachingCue(cue.message, timestampMs)
         }
-        return telemetry.copy(
+        return result.copy(
             activeChallenge = challenge,
             challengeProgress = evaluation.progress
         )

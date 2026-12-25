@@ -4,7 +4,9 @@ import com.caminata.domain.model.CachedRoutePoi
 import com.caminata.domain.model.LatLon
 import com.caminata.domain.model.PlannedRoute
 import com.caminata.domain.model.PoiType
+import com.caminata.domain.routing.NavigationProgress
 import com.caminata.domain.routing.PersonalizedEtaEstimator
+import com.caminata.domain.routing.TurnByTurnNavigator
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -108,87 +110,52 @@ object ArOverlayProjector {
         return "${normalized.roundToInt()}° ${dirs[idx]}"
     }
 
-    fun extractRouteTargets(userLocation: LatLon, route: PlannedRoute): List<ArTarget> {
+    fun extractRouteTargets(
+        userLocation: LatLon,
+        route: PlannedRoute,
+        activeNavigation: NavigationProgress? = null
+    ): List<ArTarget> {
         val coords = route.coordinates
         if (coords.size < 2) return emptyList()
 
-        // Find closest vertex on route to user
-        var closestIdx = 0
-        var closestDist = Double.POSITIVE_INFINITY
-        for (i in coords.indices) {
-            val d = PersonalizedEtaEstimator.haversineMeters(
-                userLocation.lat, userLocation.lon,
-                coords[i].lat, coords[i].lon
-            )
-            if (d < closestDist) {
-                closestDist = d
-                closestIdx = i
-            }
-        }
-
-        // Accumulate forward distances along route from closestIdx
-        val targets = mutableListOf<ArTarget>()
-        var accumM = 0.0
-        var pickedNext = false
-        var pickedMid = false
-
-        for (i in closestIdx + 1 until coords.size) {
-            val prev = coords[i - 1]
-            val cur = coords[i]
-            accumM += PersonalizedEtaEstimator.haversineMeters(prev.lat, prev.lon, cur.lat, cur.lon)
-
-            if (!pickedNext && accumM >= 65.0) {
-                targets.add(
-                    ArTarget(
-                        id = "route_next",
-                        title = "Siguiente tramo",
-                        category = ArTargetCategory.ROUTE_WAYPOINT,
-                        latLon = cur
+        // Prefer real turn-by-turn corners so Vista AR matches voice instructions
+        val allTurns = TurnByTurnNavigator.extractTurns(coords)
+        if (allTurns.isNotEmpty()) {
+            val startTurnIdx = activeNavigation?.nextTurn?.index ?: run {
+                // Find the closest upcoming turn relative to user
+                var bestIdx = 0
+                var bestDist = Double.POSITIVE_INFINITY
+                for (i in coords.indices) {
+                    val d = PersonalizedEtaEstimator.haversineMeters(
+                        userLocation.lat, userLocation.lon, coords[i].lat, coords[i].lon
                     )
-                )
-                pickedNext = true
-            } else if (!pickedMid && accumM >= 400.0 && i < coords.lastIndex) {
-                targets.add(
-                    ArTarget(
-                        id = "route_mid",
-                        title = "Paso intermedio",
-                        category = ArTargetCategory.ROUTE_WAYPOINT,
-                        latLon = cur
-                    )
-                )
-                pickedMid = true
+                    if (d < bestDist) {
+                        bestDist = d
+                        bestIdx = i
+                    }
+                }
+                allTurns.indexOfFirst { it.coordinateIndex > bestIdx }.takeIf { it >= 0 } ?: allTurns.lastIndex
             }
-        }
-
-        val endPt = coords.last()
-        val endDist = PersonalizedEtaEstimator.haversineMeters(
-            userLocation.lat, userLocation.lon,
-            endPt.lat, endPt.lon
-        )
-        if (endDist >= 25.0) {
-            targets.add(
+            return allTurns.drop(startTurnIdx).take(3).map { turn ->
                 ArTarget(
-                    id = "route_goal",
-                    title = "Meta de ruta",
+                    id = "turn_${turn.index}",
+                    title = turn.direction.labelEs,
                     category = ArTargetCategory.ROUTE_WAYPOINT,
-                    latLon = endPt
-                )
-            )
-        } else if (coords.size >= 4) {
-            val midPt = coords[coords.size / 2]
-            if (targets.none { it.id == "route_mid" }) {
-                targets.add(
-                    ArTarget(
-                        id = "route_mid",
-                        title = "Punto medio",
-                        category = ArTargetCategory.ROUTE_WAYPOINT,
-                        latLon = midPt
-                    )
+                    latLon = turn.latLon
                 )
             }
         }
 
-        return targets.take(3)
+        // Fallback for very short routes
+        val endPt = coords.last()
+        return listOf(
+            ArTarget(
+                id = "route_goal",
+                title = "Meta de ruta",
+                category = ArTargetCategory.ROUTE_WAYPOINT,
+                latLon = endPt
+            )
+        )
     }
 
     fun project(

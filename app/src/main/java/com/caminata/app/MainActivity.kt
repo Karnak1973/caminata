@@ -134,7 +134,18 @@ private fun CaminataAppScaffold() {
                 SessionScreen(onOpenAr = { navController.navigate("ar") })
             }
             composable(AppTab.EXPLORE.route) {
-                ExploreScreen(onOpenAr = { navController.navigate("ar") })
+                ExploreScreen(
+                    onOpenAr = { navController.navigate("ar") },
+                    onFollowRoute = {
+                        navController.navigate(AppTab.SESSION.route) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                )
             }
             composable(AppTab.AUDIO.route) { AudioCoachScreen() }
             composable(AppTab.HISTORY.route) { HistoryScreen() }

@@ -194,6 +194,10 @@ class SessionViewModel @Inject constructor(
         controller.setChallengeWhileIdle(challenge)
     }
 
+    fun clearActiveRoute() {
+        controller.updatePlannedRoute(null)
+    }
+
     fun toggleTts() {
         val next = !uiState.value.telemetry.ttsEnabled
         controller.updateTtsEnabled(next)
