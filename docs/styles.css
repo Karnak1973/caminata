@@ -238,18 +238,46 @@ h1 {
   padding: 2rem;
   text-align: center;
   box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .hero-icon {
-  width: 132px;
-  height: 132px;
-  border-radius: 28px;
-  box-shadow: 0 12px 26px rgba(27, 94, 32, 0.25);
+  display: block;
+  width: 84px;
+  height: 84px;
+  border-radius: 20px;
+  box-shadow: 0 10px 22px rgba(27, 94, 32, 0.25);
+}
+
+.qr-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 1rem auto 0.5rem;
+  padding: 12px;
+  background: #ffffff;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+}
+
+.qr-img {
+  display: block;
+  width: 180px;
+  height: 180px;
+}
+
+.qr-caption {
+  margin: 0 0 0.8rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .hero-meta {
-  margin: 1rem 0 0;
-  font-size: 0.9rem;
+  margin: 0.4rem 0 0;
+  font-size: 0.88rem;
   color: var(--muted);
 }
 
