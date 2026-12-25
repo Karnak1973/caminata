@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Trail ribbon -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M34,76 C50,76 68,72 64,63 C61,56.5 47,58.5 54,52.5" />
+
+    <!-- Origin ring -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,71.2 A4.8,4.8 0 1,0 34,80.8 A4.8,4.8 0 1,0 34,71.2 Z" />
+
+    <!-- Destination pin with evenOdd cutout center -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,22
+            C46.8,22 41,27.8 41,35
+            C41,44.2 54,53.5 54,53.5
+            C54,53.5 67,44.2 67,35
+            C67,27.8 61.2,22 54,22 Z
+            M54,29.5 A5.5,5.5 0 1,0 54,40.5 A5.5,5.5 0 1,0 54,29.5 Z" />
+</vector>

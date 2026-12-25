@@ -1,9 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Subtle symmetric mountain silhouette in background -->
+    <path
+        android:fillColor="#A5D6A7"
+        android:fillAlpha="0.22"
+        android:pathData="M24,74 L42,46 C43,44.4 45.2,44.4 46.2,46 L56,61 L64,49 C65,47.5 67.2,47.5 68.2,49 L84,74 Z" />
+
+    <!-- Crisp continuous S-curve walking trail ribbon leading cleanly to the pin tip -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M34,76 C50,76 68,72 64,63 C61,56.5 47,58.5 54,52.5" />
+
+    <!-- Small origin breadcrumb dot at the trail start -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M56,30a6,6 0 1,0 0,12a6,6 0 1,0 0,-12zM48,47l6,-4l8,4l5,10l-4,2l-4,-7l-3,8l7,10l-3,12l-5,-1l2,-9l-6,-8l-5,10l-5,8l-4,-3l5,-7l5,-13l-5,4l-3,-4z" />
+        android:pathData="M34,71.2 A4.8,4.8 0 1,0 34,80.8 A4.8,4.8 0 1,0 34,71.2 Z" />
+    <path
+        android:fillColor="#1B5E20"
+        android:pathData="M34,73.5 A2.5,2.5 0 1,0 34,78.5 A2.5,2.5 0 1,0 34,73.5 Z" />
+
+    <!-- Clean geometric GPS destination pin centered above the trail -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,22
+            C46.8,22 41,27.8 41,35
+            C41,44.2 54,53.5 54,53.5
+            C54,53.5 67,44.2 67,35
+            C67,27.8 61.2,22 54,22 Z" />
+
+    <!-- Warm terracotta accent dot inside the pin -->
+    <path
+        android:fillColor="#FF7043"
+        android:pathData="M54,29.2 A5.8,5.8 0 1,0 54,40.8 A5.8,5.8 0 1,0 54,29.2 Z" />
 </vector>

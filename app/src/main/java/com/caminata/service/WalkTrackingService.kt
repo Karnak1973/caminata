@@ -544,7 +544,7 @@ class WalkTrackingService : LifecycleService() {
         ).build()
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification_walk)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(openIntent)

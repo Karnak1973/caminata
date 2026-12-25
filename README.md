@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/ic_caminata.png" width="128" alt="Caminata Icon" />
+</p>
+
 # Caminata
 
 Aplicación Android nativa **100% local-first** (Kotlin + Jetpack Compose + Material 3) para caminata guiada, telemetría híbrida con y sin GPS, aprendizaje automático incremental en el dispositivo, recomendación offline de audio y navegación con mapas vectoriales y estimación personalizada de tiempos.
