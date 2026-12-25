@@ -27,6 +27,7 @@ import javax.inject.Inject
 data class ProfileUiState(
     val profile: UserProfile = UserProfile(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val autoPauseEnabled: Boolean = true,
     val ttsVoiceName: String? = null,
     val availableSpainVoices: List<TtsVoiceOption> = emptyList(),
     val selectedVoiceName: String? = null,
@@ -79,6 +80,7 @@ class ProfileViewModel @Inject constructor(
         ProfileUiState(
             profile = profile,
             themeMode = prefs.themeMode,
+            autoPauseEnabled = prefs.autoPauseEnabled,
             ttsVoiceName = prefs.ttsVoiceName,
             availableSpainVoices = voices,
             selectedVoiceName = selectedVoice ?: prefs.ttsVoiceName,
@@ -179,6 +181,12 @@ class ProfileViewModel @Inject constructor(
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
             preferences.setThemeMode(mode)
+        }
+    }
+
+    fun setAutoPauseEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setAutoPauseEnabled(enabled)
         }
     }
 

@@ -3,6 +3,7 @@ package com.caminata.ui.session
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,9 +33,12 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.ShareLocation
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -49,6 +53,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,6 +84,7 @@ import com.caminata.domain.model.ThemeMode
 import com.caminata.domain.model.TrackingSource
 import com.caminata.domain.model.WalkChallenge
 import com.caminata.domain.model.WalkMode
+import com.caminata.domain.safety.SafetyShareFormatter
 import com.caminata.domain.telemetry.TelemetryFormatter
 import com.caminata.ui.common.RelativePdrCanvas
 import java.util.Locale
@@ -105,6 +111,7 @@ fun SessionScreen(
 
     var followUser by remember { mutableStateOf(true) }
     var showPdrRadar by remember { mutableStateOf(false) }
+    var showSafetySheet by remember { mutableStateOf(false) }
     var recenterTrigger by remember { mutableIntStateOf(0) }
     var showGpsDetails by remember { mutableStateOf(false) }
     var pendingStartAfterPermission by remember { mutableStateOf(false) }
@@ -248,6 +255,7 @@ fun SessionScreen(
                     styleJson = if (state.preferencesLoaded) mapStyle else "",
                     fallbackStyleJson = mapFallback,
                     pathCoordinates = telemetry.pathCoordinates,
+                    guideCoordinates = state.activePlannedRoute?.coordinates.orEmpty(),
                     currentLatLon = displayLatLon,
                     followUser = followUser,
                     recenterTrigger = recenterTrigger,
@@ -406,6 +414,24 @@ fun SessionScreen(
                 }
             }
 
+            if (telemetry.isAutoPaused) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 60.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xFFEF6C00).copy(alpha = 0.94f)
+                ) {
+                    Text(
+                        text = "Auto-pausa · Semáforo",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
             if (showMapInCurrentMode && !state.hasPmTilesMap) {
                 Surface(
                     modifier = Modifier
@@ -418,6 +444,21 @@ fun SessionScreen(
                         text = "Mapa online (caché) · .pmtiles opcional en Perfil",
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            if (displayLatLon != null) {
+                FilledTonalIconButton(
+                    onClick = { showSafetySheet = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                        .size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ShareLocation,
+                        contentDescription = "Check-in o emergencia"
                     )
                 }
             }
@@ -715,6 +756,140 @@ fun SessionScreen(
             },
             onDismiss = { viewModel.dismissFeedback() }
         )
+    }
+
+    if (showSafetySheet && displayLatLon != null) {
+        SafetyCheckInSheet(
+            latLon = displayLatLon,
+            accuracyM = displayAccuracyM,
+            altitudeM = telemetry.currentAltitudeM,
+            activeDistanceM = telemetry.totalDistanceM.takeIf { telemetry.status == SessionStatus.TRACKING || telemetry.status == SessionStatus.PAUSED },
+            activeDurationSec = telemetry.movingDurationSec.takeIf { telemetry.status == SessionStatus.TRACKING || telemetry.status == SessionStatus.PAUSED },
+            onShareApps = { msg ->
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, msg)
+                }
+                runCatching {
+                    context.startActivity(Intent.createChooser(intent, "Compartir ubicación"))
+                }
+            },
+            onShareSms = { msg ->
+                val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")).apply {
+                    putExtra("sms_body", msg)
+                }
+                runCatching { context.startActivity(intent) }
+            },
+            onDismiss = { showSafetySheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SafetyCheckInSheet(
+    latLon: LatLon,
+    accuracyM: Float?,
+    altitudeM: Float?,
+    activeDistanceM: Float?,
+    activeDurationSec: Int?,
+    onShareApps: (String) -> Unit,
+    onShareSms: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var isEmergency by remember { mutableStateOf(false) }
+    val message = remember(latLon, accuracyM, altitudeM, isEmergency, activeDistanceM, activeDurationSec) {
+        SafetyShareFormatter.buildMessage(
+            latLon = latLon,
+            accuracyM = accuracyM,
+            altitudeM = altitudeM,
+            isEmergency = isEmergency,
+            activeDistanceM = activeDistanceM,
+            activeDurationSec = activeDurationSec
+        )
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Seguridad y ubicación rápida",
+                style = MaterialTheme.typography.headlineSmall
+            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = String.format(Locale.US, "Coordenadas: %.5f, %.5f", latLon.lat, latLon.lon),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    val extra = buildString {
+                        accuracyM?.let { append("Precisión: ±${it.toInt()} m") }
+                        altitudeM?.let {
+                            if (isNotEmpty()) append(" · ")
+                            append("Altitud: ${it.toInt()} m")
+                        }
+                    }
+                    if (extra.isNotEmpty()) {
+                        Text(text = extra, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = if (isEmergency) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text("Marcar como emergencia (SOS)", style = MaterialTheme.typography.bodyMedium)
+                }
+                Switch(checked = isEmergency, onCheckedChange = { isEmergency = it })
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = { onShareApps(message) },
+                    colors = if (isEmergency) {
+                        ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    } else {
+                        ButtonDefaults.buttonColors()
+                    },
+                    modifier = Modifier.weight(1.2f)
+                ) {
+                    Icon(Icons.Default.ShareLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("WhatsApp / Apps", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onShareSms(message) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("SMS", maxLines = 1)
+                }
+            }
+        }
     }
 }
 

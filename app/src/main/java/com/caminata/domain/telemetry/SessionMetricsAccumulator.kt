@@ -48,6 +48,8 @@ class SessionMetricsAccumulator(
     private var currentLatLon: LatLon? = null
     private var lastAccuracyM: Float? = null
     private var currentHeartRateBpm: Int? = null
+    private var isAutoPaused: Boolean = false
+    private var autoPauseEnabled: Boolean = true
     private var ttsEnabled: Boolean = true
     private var locationProviderName: String = "Fused"
 
@@ -100,6 +102,7 @@ class SessionMetricsAccumulator(
         this.baseStrideMeters = baseStrideMeters.coerceIn(0.45, 1.15)
         this.calibratedStrideM = baseStrideMeters.toFloat()
         this.magneticInterference = false
+        this.isAutoPaused = false
         this.ttsEnabled = ttsEnabled
 
         lastAcceptedX = null
@@ -154,7 +157,11 @@ class SessionMetricsAccumulator(
             movingDurationMs += (nowMs - lastActiveTimestampMs).coerceAtLeast(0L)
             lastActiveTimestampMs = nowMs
             status = SessionStatus.PAUSED
+            isAutoPaused = false
             currentSpeedMps = 0.0
+        } else if (status == SessionStatus.PAUSED && isAutoPaused) {
+            // Convert auto-pause into explicit manual pause
+            isAutoPaused = false
         }
     }
 
@@ -162,8 +169,33 @@ class SessionMetricsAccumulator(
         if (status == SessionStatus.PAUSED) {
             lastActiveTimestampMs = nowMs
             status = SessionStatus.TRACKING
+            isAutoPaused = false
         }
     }
+
+    fun autoPause(nowMs: Long) {
+        if (status == SessionStatus.TRACKING) {
+            movingDurationMs += (nowMs - lastActiveTimestampMs).coerceAtLeast(0L)
+            lastActiveTimestampMs = nowMs
+            status = SessionStatus.PAUSED
+            isAutoPaused = true
+            currentSpeedMps = 0.0
+        }
+    }
+
+    fun autoResume(nowMs: Long) {
+        if (status == SessionStatus.PAUSED && isAutoPaused) {
+            lastActiveTimestampMs = nowMs
+            status = SessionStatus.TRACKING
+            isAutoPaused = false
+        }
+    }
+
+    fun setAutoPauseEnabled(enabled: Boolean) {
+        autoPauseEnabled = enabled
+    }
+
+    fun isCurrentlyAutoPaused(): Boolean = status == SessionStatus.PAUSED && isAutoPaused
 
     fun setTtsEnabled(enabled: Boolean) {
         ttsEnabled = enabled
@@ -615,6 +647,8 @@ class SessionMetricsAccumulator(
             trackingSource = trackingSource,
             magneticInterference = magneticInterference,
             calibratedStrideM = calibratedStrideM,
+            isAutoPaused = isAutoPaused,
+            autoPauseEnabled = autoPauseEnabled,
             ttsEnabled = ttsEnabled,
             locationProviderName = locationProviderName
         )

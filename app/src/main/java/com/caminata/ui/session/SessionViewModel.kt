@@ -11,6 +11,7 @@ import com.caminata.domain.ml.PostSessionMlCoordinator
 import com.caminata.domain.model.LiveTelemetry
 import com.caminata.domain.model.LocationFix
 import com.caminata.domain.model.PaceProgressionPlan
+import com.caminata.domain.model.PlannedRoute
 import com.caminata.domain.model.SessionStatus
 import com.caminata.domain.model.ThemeMode
 import com.caminata.domain.model.TrackingSource
@@ -46,7 +47,8 @@ data class SessionUiState(
     val previewFixCount: Int = 0,
     val lastCueMessage: String? = null,
     val pendingFeedbackSessionId: String? = null,
-    val pacePlan: PaceProgressionPlan? = null
+    val pacePlan: PaceProgressionPlan? = null,
+    val activePlannedRoute: PlannedRoute? = null
 )
 
 private data class LocationPreviewSnapshot(
@@ -90,10 +92,11 @@ class SessionViewModel @Inject constructor(
         combine(controller.lastCueMessage, controller.pendingFeedbackSessionId, pacePlanState) { c, fb, plan ->
             Triple(c, fb, plan)
         },
-        locationSnapshotFlow
-    ) { (telemetry, prefs), (cue, pendingFeedbackId, pacePlan), loc ->
+        locationSnapshotFlow,
+        controller.activePlannedRoute
+    ) { (telemetry, prefs), (cue, pendingFeedbackId, pacePlan), loc, plannedRoute ->
         SessionUiState(
-            telemetry = telemetry.copy(ttsEnabled = prefs.ttsEnabled),
+            telemetry = telemetry.copy(ttsEnabled = prefs.ttsEnabled, autoPauseEnabled = prefs.autoPauseEnabled),
             pmtilesFilePath = prefs.pmtilesFilePath,
             themeMode = prefs.themeMode,
             preferencesLoaded = true,
@@ -106,7 +109,8 @@ class SessionViewModel @Inject constructor(
             previewFixCount = loc.fixCount,
             lastCueMessage = cue,
             pendingFeedbackSessionId = pendingFeedbackId,
-            pacePlan = pacePlan
+            pacePlan = pacePlan,
+            activePlannedRoute = plannedRoute
         )
     }.stateIn(
         scope = viewModelScope,

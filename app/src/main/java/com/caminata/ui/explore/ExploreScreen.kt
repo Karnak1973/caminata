@@ -70,6 +70,12 @@ fun ExploreScreen(
         uri?.let { viewModel.importDemHgt(it, it.lastPathSegment?.substringAfterLast('/') ?: "tile.hgt") }
     }
 
+    val gpxPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { viewModel.importGpx(it) }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         // Offline map preview with planned route overlay
         Box(
@@ -224,11 +230,17 @@ fun ExploreScreen(
                             Text(if (state.isGeneratingRoute) "Trazando calles..." else "Generar circular")
                         }
                         OutlinedButton(
-                            onClick = { demPicker.launch(arrayOf("*/*")) },
+                            onClick = { gpxPicker.launch(arrayOf("*/*")) },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Cargar DEM")
+                            Text("Importar GPX", maxLines = 1)
                         }
+                    }
+                    OutlinedButton(
+                        onClick = { demPicker.launch(arrayOf("*/*")) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Cargar elevación DEM (.hgt)")
                     }
                 }
             }

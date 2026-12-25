@@ -21,6 +21,7 @@ private val Context.caminataDataStore: DataStore<Preferences> by preferencesData
 
 data class AppPreferences(
     val ttsEnabled: Boolean = true,
+    val autoPauseEnabled: Boolean = true,
     val ttsVoiceName: String? = null,
     val lastWalkMode: WalkMode = WalkMode.WEIGHT_LOSS,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -36,6 +37,7 @@ class CaminataPreferences @Inject constructor(
     val preferencesFlow: Flow<AppPreferences> = context.caminataDataStore.data.map { prefs ->
         AppPreferences(
             ttsEnabled = prefs[KEY_TTS_ENABLED] ?: true,
+            autoPauseEnabled = prefs[KEY_AUTO_PAUSE_ENABLED] ?: true,
             ttsVoiceName = prefs[KEY_TTS_VOICE_NAME],
             lastWalkMode = WalkMode.fromStored(prefs[KEY_LAST_MODE]),
             themeMode = ThemeMode.fromStored(prefs[KEY_THEME_MODE]),
@@ -47,6 +49,10 @@ class CaminataPreferences @Inject constructor(
 
     suspend fun setTtsEnabled(enabled: Boolean) {
         context.caminataDataStore.edit { it[KEY_TTS_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoPauseEnabled(enabled: Boolean) {
+        context.caminataDataStore.edit { it[KEY_AUTO_PAUSE_ENABLED] = enabled }
     }
 
     suspend fun setTtsVoiceName(voiceName: String?) {
@@ -91,6 +97,7 @@ class CaminataPreferences @Inject constructor(
 
     companion object {
         private val KEY_TTS_ENABLED = booleanPreferencesKey("tts_enabled")
+        private val KEY_AUTO_PAUSE_ENABLED = booleanPreferencesKey("auto_pause_enabled")
         private val KEY_TTS_VOICE_NAME = stringPreferencesKey("tts_voice_name")
         private val KEY_LAST_MODE = stringPreferencesKey("last_walk_mode")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")

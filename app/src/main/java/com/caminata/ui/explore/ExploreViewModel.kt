@@ -1,5 +1,6 @@
 package com.caminata.ui.explore
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -8,6 +9,7 @@ import com.caminata.data.map.DemAndPoiStorage
 import com.caminata.data.map.OfflineMapConfigProvider
 import com.caminata.data.remote.OverpassApiClient
 import com.caminata.data.remote.PedestrianStreetRouter
+import com.caminata.domain.gpx.GpxCodec
 import com.caminata.domain.ml.IncrementalRlsModel
 import com.caminata.domain.model.CachedRoutePoi
 import com.caminata.domain.model.LatLon
@@ -19,6 +21,7 @@ import com.caminata.domain.repository.WalkRepository
 import com.caminata.domain.routing.LocalWalkGraphRouter
 import com.caminata.service.TrackingSessionController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -46,6 +49,7 @@ data class ExploreUiState(
 
 @HiltViewModel
 class ExploreViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val geoRepository: GeoRepository,
     private val mlStateRepository: MlStateRepository,
     private val walkRepository: WalkRepository,
@@ -275,6 +279,40 @@ class ExploreViewModel @Inject constructor(
                     if (nearbyCheckEnabled.value) loadLocalNearbyPois()
                 }
                 .onFailure { statusMessage.value = "Error importando POIs: ${it.localizedMessage}" }
+        }
+    }
+
+    fun importGpx(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: error("No se pudo abrir el archivo GPX.")
+                val xmlText = input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val gpx = GpxCodec.parseGpx(xmlText)
+                val speedModel = IncrementalRlsModel(
+                    modelKey = IncrementalRlsModel.KEY_SPEED,
+                    dim = IncrementalRlsModel.BIOMETRIC_DIM
+                )
+                mlStateRepository.getModelState(IncrementalRlsModel.KEY_SPEED)?.let { speedModel.loadFromState(it) }
+                val fatigue7d = walkRepository.computeFatigue7dSnapshot(System.currentTimeMillis()).toDouble()
+                val eleProvider = GpxCodec.buildElevationProvider(gpx.points, demAndPoiStorage.elevationProvider)
+                val route = router.buildPlannedRouteFromCoordinates(
+                    name = gpx.name,
+                    coordinates = gpx.coordinates,
+                    highlightedPois = emptyList(),
+                    isStreetRouted = true,
+                    elevationProvider = eleProvider,
+                    speedModel = speedModel,
+                    fatigue7d = fatigue7d
+                )
+                route
+            }.onSuccess { route ->
+                plannedRoute.value = route
+                sessionController.updatePlannedRoute(route)
+                statusMessage.value = "GPX importado (${route.coordinates.size} puntos). Visible en Caminar y Vista AR."
+            }.onFailure { err ->
+                statusMessage.value = "Error importando GPX: ${err.localizedMessage}"
+            }
         }
     }
 }

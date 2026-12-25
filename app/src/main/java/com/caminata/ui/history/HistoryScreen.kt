@@ -1,5 +1,6 @@
 package com.caminata.ui.history
 
+import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,10 +12,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -23,12 +29,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -47,6 +55,8 @@ fun HistoryScreen(
 ) {
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     val detail by viewModel.selectedDetail.collectAsStateWithLifecycle()
+    val shareMessage by viewModel.shareMessage.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy · HH:mm", Locale("es", "ES")) }
 
     Column(
@@ -92,6 +102,35 @@ fun HistoryScreen(
         SessionDetailSheet(
             detail = sessionDetail,
             dateText = dateFormat.format(Date(sessionDetail.session.startTimeMs)),
+            shareMessage = shareMessage,
+            onExportGpx = {
+                viewModel.exportGpx(sessionDetail) { uri ->
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/gpx+xml"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "Ruta Caminata GPX")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching {
+                        context.startActivity(Intent.createChooser(intent, "Exportar ruta GPX"))
+                    }
+                }
+            },
+            onShareCard = {
+                viewModel.shareSummaryCard(sessionDetail) { uri ->
+                    val dist = TelemetryFormatter.formatDistanceKm(sessionDetail.session.totalDistanceM)
+                    val time = TelemetryFormatter.formatDuration(sessionDetail.session.movingDurationSec)
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_TEXT, "Caminata · $dist km en $time")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching {
+                        context.startActivity(Intent.createChooser(intent, "Compartir resumen"))
+                    }
+                }
+            },
             onDismiss = { viewModel.clearSelection() }
         )
     }
@@ -167,6 +206,9 @@ private fun SmallStat(label: String, value: String) {
 private fun SessionDetailSheet(
     detail: WalkSessionDetail,
     dateText: String,
+    shareMessage: String?,
+    onExportGpx: () -> Unit,
+    onShareCard: () -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -195,6 +237,35 @@ private fun SessionDetailSheet(
             }
             detail.session.notes?.let {
                 Text(text = "Notas: $it", style = MaterialTheme.typography.bodyMedium)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onExportGpx,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Exportar GPX", maxLines = 1)
+                }
+                Button(
+                    onClick = onShareCard,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Compartir tarjeta", maxLines = 1)
+                }
+            }
+            shareMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
             }
 
             HorizontalDivider()

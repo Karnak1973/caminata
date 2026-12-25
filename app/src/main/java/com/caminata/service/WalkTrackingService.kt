@@ -37,6 +37,8 @@ import com.caminata.domain.repository.HeartRateSource
 import com.caminata.domain.repository.MlStateRepository
 import com.caminata.domain.repository.UserProfileRepository
 import com.caminata.domain.repository.WalkRepository
+import com.caminata.domain.telemetry.AutoPauseDetector
+import com.caminata.domain.telemetry.AutoPauseTransition
 import com.caminata.domain.telemetry.PdrNavigator
 import com.caminata.domain.telemetry.SessionMetricsAccumulator
 import com.caminata.domain.telemetry.TelemetryFormatter
@@ -64,6 +66,7 @@ class WalkTrackingService : LifecycleService() {
     @Inject lateinit var controller: TrackingSessionController
 
     private val accumulator = SessionMetricsAccumulator()
+    private val autoPauseDetector = AutoPauseDetector()
     private val coachingEngine = CoachingEngine()
     private val challengeCoach = ChallengeCoach()
     private val fatigueCurveAnalyzer = FatigueCurveAnalyzer()
@@ -153,6 +156,9 @@ class WalkTrackingService : LifecycleService() {
             val profile = userProfileRepository.getProfile()
             val prefs = preferences.preferencesFlow.first()
             ttsEnabled = prefs.ttsEnabled
+            autoPauseDetector.reset()
+            autoPauseDetector.setEnabled(prefs.autoPauseEnabled)
+            accumulator.setAutoPauseEnabled(prefs.autoPauseEnabled)
             offlineTtsCoach.applyPreferredVoice(prefs.ttsVoiceName)
             maxHrBpm = profile.maxHrBpm
             currentFatigueSnapshot = walkRepository.computeFatigue7dSnapshot(startMs)
@@ -242,6 +248,10 @@ class WalkTrackingService : LifecycleService() {
             imuJob = lifecycleScope.launch(Dispatchers.Default) {
                 imuSensorSource.imuSamples().collect { sample ->
                     val step = pdrNavigator.onImuSample(sample) ?: return@collect
+                    handleAutoPauseTransition(
+                        autoPauseDetector.onStep(step.timestampMs, accumulator.isCurrentlyAutoPaused()),
+                        step.timestampMs
+                    )
                     val output = accumulator.onPdrStep(step) ?: return@collect
                     val enriched = withChallengeEvaluation(output.telemetry, step.timestampMs, speakCue = true)
                     controller.updateTelemetry(enriched)
@@ -354,6 +364,10 @@ class WalkTrackingService : LifecycleService() {
 
         stepJob = lifecycleScope.launch(Dispatchers.Default) {
             auxiliarySensorSource.stepEvents().collect { timestampMs ->
+                handleAutoPauseTransition(
+                    autoPauseDetector.onStep(timestampMs, accumulator.isCurrentlyAutoPaused()),
+                    timestampMs
+                )
                 accumulator.onStepDetected(timestampMs)
             }
         }
@@ -374,6 +388,17 @@ class WalkTrackingService : LifecycleService() {
             while (true) {
                 delay(1_000L)
                 val nowMs = System.currentTimeMillis()
+                val cur = accumulator.currentTelemetry()
+                if (cur.status == SessionStatus.TRACKING || cur.isAutoPaused) {
+                    handleAutoPauseTransition(
+                        autoPauseDetector.evaluate(
+                            timestampMs = nowMs,
+                            speedMps = cur.currentSpeedMps,
+                            isCurrentlyAutoPaused = cur.isAutoPaused
+                        ),
+                        nowMs
+                    )
+                }
                 val telemetry = accumulator.onTick(nowMs)
                 val shouldSpeakChallenge = (nowMs - lastChallengeTickMs) >= 5_000L
                 if (shouldSpeakChallenge) lastChallengeTickMs = nowMs
@@ -391,8 +416,29 @@ class WalkTrackingService : LifecycleService() {
                             "${TelemetryFormatter.formatPace(enriched.currentPaceSecPerKm)} /km",
                         isPaused = false
                     )
+                } else if (enriched.isAutoPaused) {
+                    updateNotification(
+                        title = "${enriched.mode.displayName} · Auto-pausa (semáforo)",
+                        text = "${TelemetryFormatter.formatDuration(enriched.movingDurationSec)} · " +
+                            "${TelemetryFormatter.formatDistanceKm(enriched.totalDistanceM)} km",
+                        isPaused = true
+                    )
                 }
             }
+        }
+    }
+
+    private fun handleAutoPauseTransition(transition: AutoPauseTransition, timestampMs: Long) {
+        when (transition) {
+            AutoPauseTransition.AUTO_PAUSE -> {
+                accumulator.autoPause(timestampMs)
+                controller.updateTelemetry(accumulator.currentTelemetry())
+            }
+            AutoPauseTransition.AUTO_RESUME -> {
+                accumulator.autoResume(timestampMs)
+                controller.updateTelemetry(accumulator.currentTelemetry())
+            }
+            AutoPauseTransition.NONE -> Unit
         }
     }
 
@@ -438,6 +484,7 @@ class WalkTrackingService : LifecycleService() {
 
     private fun pauseSession() {
         val now = System.currentTimeMillis()
+        autoPauseDetector.reset()
         accumulator.pause(now)
         releaseWakeLock()
         val telemetry = accumulator.currentTelemetry()
@@ -453,6 +500,7 @@ class WalkTrackingService : LifecycleService() {
 
     private fun resumeSession() {
         val now = System.currentTimeMillis()
+        autoPauseDetector.reset()
         accumulator.resume(now)
         acquireWakeLock()
         val telemetry = accumulator.currentTelemetry()

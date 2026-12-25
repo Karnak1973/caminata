@@ -38,6 +38,8 @@ import org.maplibre.geojson.Feature
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
+private const val GUIDE_SOURCE_ID = "caminata-guide-source"
+private const val GUIDE_LAYER_ID = "caminata-guide-layer"
 private const val ROUTE_SOURCE_ID = "caminata-route-source"
 private const val ROUTE_LAYER_ID = "caminata-route-layer"
 private const val POSITION_SOURCE_ID = "caminata-pos-source"
@@ -53,6 +55,7 @@ fun MapLibreTrackView(
     currentLatLon: LatLon?,
     followUser: Boolean,
     modifier: Modifier = Modifier,
+    guideCoordinates: List<LatLon> = emptyList(),
     recenterTrigger: Int = 0,
     onUserPan: () -> Unit = {}
 ) {
@@ -94,7 +97,7 @@ fun MapLibreTrackView(
         if (styleJson.isBlank() || loadedStyleJson == styleJson) return@LaunchedEffect
         loadedStyleJson = styleJson
         applyStyleSafely(map, styleJson, fallbackStyleJson) { style ->
-            updateTrackOnStyle(style, pathCoordinates, currentLatLon)
+            updateTrackOnStyle(style, pathCoordinates, guideCoordinates, currentLatLon)
         }
     }
 
@@ -110,10 +113,10 @@ fun MapLibreTrackView(
         hasCenteredOnce = true
     }
 
-    LaunchedEffect(mapRef, pathCoordinates, currentLatLon, followUser) {
+    LaunchedEffect(mapRef, pathCoordinates, guideCoordinates, currentLatLon, followUser) {
         val map = mapRef ?: return@LaunchedEffect
         map.getStyle { style ->
-            updateTrackOnStyle(style, pathCoordinates, currentLatLon)
+            updateTrackOnStyle(style, pathCoordinates, guideCoordinates, currentLatLon)
         }
         if (followUser && pathCoordinates.size >= 4 && currentLatLon == pathCoordinates.firstOrNull()) {
             val builder = LatLngBounds.Builder()
@@ -144,7 +147,7 @@ fun MapLibreTrackView(
                     if (currentStyle != fallbackStyleJson) {
                         loadedStyleJson = fallbackStyleJson
                         applyStyleSafely(map, fallbackStyleJson, fallbackStyleJson) { style ->
-                            updateTrackOnStyle(style, pathCoordinates, currentLatLon)
+                            updateTrackOnStyle(style, pathCoordinates, guideCoordinates, currentLatLon)
                         }
                     }
                 }
@@ -175,7 +178,7 @@ fun MapLibreTrackView(
                     if (loadedStyleJson == null && styleJson.isNotBlank()) {
                         loadedStyleJson = styleJson
                         applyStyleSafely(map, styleJson, fallbackStyleJson) { style ->
-                            updateTrackOnStyle(style, pathCoordinates, currentLatLon)
+                            updateTrackOnStyle(style, pathCoordinates, guideCoordinates, currentLatLon)
                         }
                     }
                 }
@@ -211,6 +214,19 @@ private fun applyStyleSafely(
 }
 
 private fun ensureOverlayLayers(style: Style) {
+    if (style.getSource(GUIDE_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(GUIDE_SOURCE_ID))
+    }
+    if (style.getLayer(GUIDE_LAYER_ID) == null) {
+        style.addLayer(
+            LineLayer(GUIDE_LAYER_ID, GUIDE_SOURCE_ID).withProperties(
+                lineColor(Color.parseColor("#6600ACC1")),
+                lineWidth(6f),
+                lineCap(Property.LINE_CAP_ROUND),
+                lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+    }
     if (style.getSource(ROUTE_SOURCE_ID) == null) {
         style.addSource(GeoJsonSource(ROUTE_SOURCE_ID))
     }
@@ -242,9 +258,18 @@ private fun ensureOverlayLayers(style: Style) {
 private fun updateTrackOnStyle(
     style: Style,
     pathCoordinates: List<LatLon>,
+    guideCoordinates: List<LatLon>,
     currentLatLon: LatLon?
 ) {
     ensureOverlayLayers(style)
+    val guideSource = style.getSourceAs<GeoJsonSource>(GUIDE_SOURCE_ID)
+    if (guideCoordinates.size >= 2) {
+        val gPoints = guideCoordinates.map { Point.fromLngLat(it.lon, it.lat) }
+        guideSource?.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(gPoints)))
+    } else {
+        guideSource?.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(emptyList())))
+    }
+
     val routeSource = style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE_ID)
     if (pathCoordinates.size >= 2) {
         val points = pathCoordinates.map { Point.fromLngLat(it.lon, it.lat) }

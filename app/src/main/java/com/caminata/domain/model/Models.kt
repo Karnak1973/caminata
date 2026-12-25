@@ -123,6 +123,8 @@ data class LiveTelemetry(
     val calibratedStrideM: Float? = null,
     val activeChallenge: WalkChallenge? = null,
     val challengeProgress: ChallengeProgress? = null,
+    val isAutoPaused: Boolean = false,
+    val autoPauseEnabled: Boolean = true,
     val ttsEnabled: Boolean = true,
     val locationProviderName: String = "Fused"
 ) {
