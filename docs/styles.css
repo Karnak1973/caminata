@@ -224,6 +224,23 @@ h1 {
   background: var(--surface-alt);
 }
 
+.btn-accent {
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: var(--shadow);
+}
+
+.btn-accent:hover {
+  filter: brightness(0.92);
+}
+
+.hero-ios-link {
+  margin-top: 1rem;
+  width: 100%;
+  font-size: 0.9rem;
+  padding: 0.72rem 1rem;
+}
+
 .copy-feedback {
   margin: 0.7rem 0 0;
   font-size: 0.85rem;

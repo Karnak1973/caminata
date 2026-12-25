@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Caminata · App Android local-first para caminar</title>
+  <title>Caminata · App para Android e iOS (iPhone) local-first</title>
   <meta name="description" content="Caminata: app nativa Android open source (Apache 2.0) para caminar con GPS suavizado, modo sin GPS (PDR), mapas offline .pmtiles, rutas por calles OSM, Vista AR y entrenador por voz en español de España." />
   <link rel="icon" type="image/png" href="assets/ic_caminata.png" />
   <link rel="stylesheet" href="styles.css" />
@@ -16,6 +16,7 @@
         <span>Caminata</span>
       </a>
       <nav class="header-actions" aria-label="Navegación principal">
+        <a class="nav-link" href="app/">iPhone / iOS</a>
         <a class="nav-link" href="#funciones">Funciones</a>
         <a class="nav-link" href="#instalar">Instalar</a>
         <button id="themeToggle" class="theme-btn" type="button" aria-label="Cambiar tema claro u oscuro">Tema</button>
@@ -26,7 +27,7 @@
   <main id="inicio" class="container">
     <section class="hero">
       <div>
-        <span class="pill">Android 8.0+ · Apache 2.0 · 100% gratis</span>
+        <span class="pill">Android 8.0+ · iOS / iPhone (PWA) · Apache 2.0 · 100% gratis</span>
         <h1>Camina con inteligencia local, sin depender de la nube.</h1>
         <p class="subtitle">
           App nativa en Kotlin y Jetpack Compose con seguimiento GPS suavizado (Kalman), modo sin GPS (PDR + triangulación de red), rutas por calles reales de OpenStreetMap, mapas offline <code>.pmtiles</code>, Vista AR y entrenador por voz en español de España.
@@ -41,10 +42,10 @@
           </a>
           <a
             id="openPwaBtn"
-            class="btn btn-secondary"
+            class="btn btn-accent"
             href="app/"
           >
-            Abrir en iPhone / Web (PWA)
+            Instalar en iPhone / iOS (PWA)
           </a>
           <a
             class="btn btn-secondary"
@@ -75,6 +76,7 @@
           <strong>Archivo:</strong> <code>caminata-android.apk</code><br />
           <strong>Privacidad:</strong> Tus rutas y perfil viven solo en tu móvil.
         </p>
+        <a class="btn btn-accent hero-ios-link" href="app/">¿Usas iPhone? Abrir versión iOS</a>
       </aside>
     </section>
 
@@ -116,7 +118,7 @@
     </section>
 
     <section id="instalar" class="section">
-      <h2>Cómo instalar en Android</h2>
+      <h2>Cómo instalar en Android e iOS (iPhone)</h2>
       <p class="section-lead">La descarga directa instala el APK oficial publicado en GitHub Releases.</p>
       <ol class="steps">
         <li class="step">
@@ -138,6 +140,23 @@
       <div class="callout">
         <strong>¿Tienes iPhone o prefieres no instalar APK?</strong> Usa <a href="app/" style="color:var(--primary);font-weight:700">Caminata Web (PWA)</a> gratis desde Safari o Chrome. Incluye GPS en vivo, rutas OSM con giro a giro por voz <code>es-ES</code>, Vista AR, GPX, tarjeta PNG, auto-pausa y check-in SOS. En iPhone pulsa <strong>Compartir → Añadir a pantalla de inicio</strong>.
       </div>
+      <ol class="steps" style="margin-top:1rem">
+        <li class="step">
+          <span class="step-num">1</span>
+          <h3>Abre la versión iOS en Safari</h3>
+          <p>Accede a <a href="app/" style="color:var(--primary);font-weight:600">Caminata para iPhone / iOS (PWA)</a> desde Safari.</p>
+        </li>
+        <li class="step">
+          <span class="step-num">2</span>
+          <h3>Añade a pantalla de inicio</h3>
+          <p>Pulsa el botón <strong>Compartir</strong> y selecciona <strong>Añadir a pantalla de inicio</strong>.</p>
+        </li>
+        <li class="step">
+          <span class="step-num">3</span>
+          <h3>Listo para caminar</h3>
+          <p>Ábrela desde tu pantalla de inicio a pantalla completa y acepta el permiso de ubicación (y cámara/brújula para Vista AR).</p>
+        </li>
+      </ol>
       <div class="callout">
         <strong>Uso 100% sin cobertura (Android):</strong> si vas a la montaña o viajas sin datos, importa un archivo regional <code>.pmtiles</code> desde <strong>Perfil</strong> y opcionalmente mallas de elevación SRTM <code>.hgt</code> desde <strong>Explorar</strong>.
       </div>
