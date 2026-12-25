@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.caminata.data.local.entity.CachedRoutePoiEntity
 import com.caminata.data.local.entity.OfflineRegionEntity
 import kotlinx.coroutines.flow.Flow
@@ -13,7 +14,7 @@ interface OfflineRegionDao {
     @Query("SELECT * FROM offline_regions ORDER BY display_name ASC")
     fun observeAll(): Flow<List<OfflineRegionEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(region: OfflineRegionEntity)
 }
 

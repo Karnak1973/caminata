@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -44,6 +45,7 @@ fun ProfileScreen(
     viewModel: ProfileViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val focusManager = LocalFocusManager.current
 
     var heightText by remember { mutableStateOf(state.profile.heightCm.toInt().toString()) }
     var weightText by remember { mutableStateOf(state.profile.weightKg?.toString().orEmpty()) }
@@ -179,11 +181,16 @@ fun ProfileScreen(
                 }
                 Button(
                     onClick = {
+                        focusManager.clearFocus()
+                        val parsedHeight = heightText.trim().replace(',', '.').toFloatOrNull() ?: 170f
+                        val parsedWeight = weightText.trim().replace(',', '.').takeIf { it.isNotEmpty() }?.toFloatOrNull()
+                        val parsedAge = ageText.trim().takeIf { it.isNotEmpty() }?.toIntOrNull()
+                        val parsedMaxHr = maxHrText.trim().takeIf { it.isNotEmpty() }?.toIntOrNull()
                         viewModel.saveProfile(
-                            heightCm = heightText.toFloatOrNull() ?: 170f,
-                            weightKg = weightText.toFloatOrNull(),
-                            ageYears = ageText.toIntOrNull(),
-                            maxHrBpm = maxHrText.toIntOrNull(),
+                            heightCm = parsedHeight,
+                            weightKg = parsedWeight,
+                            ageYears = parsedAge,
+                            maxHrBpm = parsedMaxHr,
                             preferredMode = mode
                         )
                     },
@@ -191,10 +198,21 @@ fun ProfileScreen(
                 ) {
                     Text("Guardar perfil")
                 }
+                state.profileSaveMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (state.profileSaveIsError) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                    )
+                }
                 Text(
                     text = String.format(
                         Locale.US,
-                        "Zancada base estimada: %.2f m (se calibrará con ML en Fase 2)",
+                        "Zancada base estimada: %.2f m (se calibra automáticamente con tus caminatas GPS)",
                         state.profile.estimatedBaseStrideMeters
                     ),
                     style = MaterialTheme.typography.labelMedium,

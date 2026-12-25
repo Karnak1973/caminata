@@ -12,6 +12,7 @@ import com.caminata.domain.model.WalkMode
 import com.caminata.domain.repository.UserProfileRepository
 import com.caminata.service.BleHeartRateSource
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,8 @@ data class ProfileUiState(
     val bleConnected: Boolean = false,
     val bleScanning: Boolean = false,
     val bleDiscovered: List<BleDeviceInfo> = emptyList(),
+    val profileSaveMessage: String? = null,
+    val profileSaveIsError: Boolean = false,
     val statusMessage: String? = null
 )
 
@@ -43,6 +46,7 @@ class ProfileViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val statusMessage = MutableStateFlow<String?>(null)
+    private val profileSaveStatus = MutableStateFlow<Pair<String, Boolean>?>(null)
 
     val uiState: StateFlow<ProfileUiState> = combine(
         userProfileRepository.observeProfile(),
@@ -52,8 +56,8 @@ class ProfileViewModel @Inject constructor(
             bleHeartRateSource.isScanning,
             bleHeartRateSource.discoveredDevices
         ) { conn, scan, list -> Triple(conn, scan, list) },
-        statusMessage
-    ) { profile, prefs, (bleConn, bleScan, bleList), msg ->
+        combine(statusMessage, profileSaveStatus) { msg, saveMsg -> msg to saveMsg }
+    ) { profile, prefs, (bleConn, bleScan, bleList), (msg, saveMsg) ->
         val sizeMb = prefs.pmtilesFilePath?.let { path ->
             val f = File(path)
             if (f.exists()) f.length() / (1024f * 1024f) else null
@@ -68,6 +72,8 @@ class ProfileViewModel @Inject constructor(
             bleConnected = bleConn,
             bleScanning = bleScan,
             bleDiscovered = bleList,
+            profileSaveMessage = saveMsg?.first,
+            profileSaveIsError = saveMsg?.second == true,
             statusMessage = msg
         )
     }.stateIn(
@@ -83,20 +89,25 @@ class ProfileViewModel @Inject constructor(
         maxHrBpm: Int?,
         preferredMode: WalkMode
     ) {
-        viewModelScope.launch {
-            userProfileRepository.saveProfile(
-                UserProfile(
-                    id = 1,
-                    heightCm = heightCm.coerceIn(120f, 220f),
-                    weightKg = weightKg,
-                    ageYears = ageYears,
-                    maxHrBpm = maxHrBpm,
-                    preferredMode = preferredMode,
-                    updatedAtMs = System.currentTimeMillis()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                userProfileRepository.saveProfile(
+                    UserProfile(
+                        id = 1,
+                        heightCm = heightCm.coerceIn(120f, 220f),
+                        weightKg = weightKg,
+                        ageYears = ageYears,
+                        maxHrBpm = maxHrBpm,
+                        preferredMode = preferredMode,
+                        updatedAtMs = System.currentTimeMillis()
+                    )
                 )
-            )
-            preferences.setLastWalkMode(preferredMode)
-            statusMessage.value = "Perfil guardado localmente."
+                preferences.setLastWalkMode(preferredMode)
+            }.onSuccess {
+                profileSaveStatus.value = "Perfil guardado correctamente." to false
+            }.onFailure { err ->
+                profileSaveStatus.value = "Error al guardar perfil: ${err.localizedMessage ?: err.javaClass.simpleName}" to true
+            }
         }
     }
 

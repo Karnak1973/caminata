@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 import com.caminata.data.local.entity.UserProfileEntity
 import com.caminata.data.local.entity.WalkKmSplitEntity
 import com.caminata.data.local.entity.WalkSessionEntity
@@ -19,7 +20,7 @@ interface UserProfileDao {
     @Query("SELECT * FROM user_profile WHERE id = 1 LIMIT 1")
     suspend fun getDefaultProfile(): UserProfileEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(profile: UserProfileEntity)
 }
 
