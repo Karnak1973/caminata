@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Caminata · App Android local-first para caminar</title>
+  <meta name="description" content="Caminata: app nativa Android open source (Apache 2.0) para caminar con GPS suavizado, modo sin GPS (PDR), mapas offline .pmtiles, rutas por calles OSM, Vista AR y entrenador por voz en español de España." />
+  <link rel="icon" type="image/png" href="assets/ic_caminata.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#inicio">
+        <img src="assets/ic_caminata.png" alt="Icono de Caminata" />
+        <span>Caminata</span>
+      </a>
+      <nav class="header-actions" aria-label="Navegación principal">
+        <a class="nav-link" href="#funciones">Funciones</a>
+        <a class="nav-link" href="#instalar">Instalar</a>
+        <button id="themeToggle" class="theme-btn" type="button" aria-label="Cambiar tema claro u oscuro">Tema</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="inicio" class="container">
+    <section class="hero">
+      <div>
+        <span class="pill">Android 8.0+ · Apache 2.0 · 100% gratis</span>
+        <h1>Camina con inteligencia local, sin depender de la nube.</h1>
+        <p class="subtitle">
+          App nativa en Kotlin y Jetpack Compose con seguimiento GPS suavizado (Kalman), modo sin GPS (PDR + triangulación de red), rutas por calles reales de OpenStreetMap, mapas offline <code>.pmtiles</code>, Vista AR y entrenador por voz en español de España.
+        </p>
+        <div class="cta-group">
+          <a
+            id="downloadBtn"
+            class="btn btn-primary"
+            href="https://github.com/Karnak1973/caminata/releases/latest/download/caminata-android.apk"
+          >
+            Descargar APK para Android
+          </a>
+          <a
+            class="btn btn-secondary"
+            href="https://github.com/Karnak1973/caminata"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Ver código en GitHub
+          </a>
+          <button id="copyLinkBtn" class="btn btn-secondary" type="button">
+            Copiar enlace
+          </button>
+        </div>
+        <p id="copyFeedback" class="copy-feedback" role="status" aria-live="polite"></p>
+      </div>
+
+      <aside class="hero-card" aria-label="Resumen de la versión">
+        <img class="hero-icon" src="assets/ic_caminata.png" alt="Logo de Caminata" />
+        <p class="hero-meta">
+          <strong>Versión actual:</strong> v0.2.0<br />
+          <strong>Archivo:</strong> <code>caminata-android.apk</code><br />
+          <strong>Privacidad:</strong> Tus rutas y perfil viven solo en tu móvil.
+        </p>
+      </aside>
+    </section>
+
+    <section id="funciones" class="section">
+      <h2>Qué incluye Caminata</h2>
+      <p class="section-lead">Diseñada para ahorrar batería, funcionar con o sin cobertura y aprender de tu forma de caminar en el propio dispositivo.</p>
+      <div class="grid">
+        <article class="card">
+          <span class="card-tag">Telemetría</span>
+          <h3>GPS Kalman y modo Sin GPS</h3>
+          <p>FusedLocationProviderClient con respaldo automático a GNSS y filtro de Kalman 2D contra rebotes. En interiores o sin GPS proyecta pasos (PDR + IMU) y triangulación Wi-Fi/antenas directamente sobre el mapa.</p>
+        </article>
+        <article class="card">
+          <span class="card-tag">Mapas</span>
+          <h3>OpenFreeMap y .pmtiles offline</h3>
+          <p>Calles reales desde el primer arranque sin API key (OpenFreeMap claro/oscuro con caché local) y soporte nativo para importar tu archivo regional <code>.pmtiles</code> 100% sin conexión.</p>
+        </article>
+        <article class="card">
+          <span class="card-tag">Explorar</span>
+          <h3>Rutas circulares por calles reales</h3>
+          <p>Genera bucles peatonales amplios ajustados a calles y senderos de OpenStreetMap, con lugares cercanos de Overpass cacheados localmente y tiempos personalizados por modo.</p>
+        </article>
+        <article class="card">
+          <span class="card-tag">Cámara AR</span>
+          <h3>Vista AR con distancias</h3>
+          <p>Abre la cámara (CameraX + brújula suavizada) para ver distancias y minutos estimados flotando hacia parques, miradores, senderos y los próximos tramos de tu ruta.</p>
+        </article>
+        <article class="card">
+          <span class="card-tag">ML + Voz</span>
+          <h3>Retos y voz en español de España</h3>
+          <p>Regresión incremental RLS, calibración de zancada y recomendador de audio local LinUCB. Selector de voces <code>es-ES</code> offline con prueba directa y avisos de reto en km/h sin mensajes contradictorios.</p>
+        </article>
+        <article class="card">
+          <span class="card-tag">Privacidad</span>
+          <h3>Local-first y open source</h3>
+          <p>Sin cuentas, sin anuncios y sin telemetría externa. Base de datos local Room, modo claro/oscuro/sistema y código abierto bajo licencia Apache 2.0.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="instalar" class="section">
+      <h2>Cómo instalar en Android</h2>
+      <p class="section-lead">La descarga directa instala el APK oficial publicado en GitHub Releases.</p>
+      <ol class="steps">
+        <li class="step">
+          <span class="step-num">1</span>
+          <h3>Descarga el APK</h3>
+          <p>Pulsa <strong>Descargar APK para Android</strong> desde tu móvil o abre el enlace copiado.</p>
+        </li>
+        <li class="step">
+          <span class="step-num">2</span>
+          <h3>Permite fuentes desconocidas</h3>
+          <p>Cuando Android lo solicite, habilita la instalación de apps para tu navegador o gestor de archivos.</p>
+        </li>
+        <li class="step">
+          <span class="step-num">3</span>
+          <h3>Configura tu perfil y camina</h3>
+          <p>Acepta los permisos de ubicación (y cámara solo si usas Vista AR). Puedes elegir tu voz <code>es-ES</code> y tema en <strong>Perfil</strong>.</p>
+        </li>
+      </ol>
+      <div class="callout">
+        <strong>Uso 100% sin cobertura:</strong> si vas a la montaña o viajas sin datos, importa un archivo regional <code>.pmtiles</code> desde <strong>Perfil</strong> y opcionalmente mallas de elevación SRTM <code>.hgt</code> desde <strong>Explorar</strong>.
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>© 2026 Caminata · Licencia Apache 2.0</span>
+      <div class="footer-links">
+        <a href="https://github.com/Karnak1973/caminata/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/Karnak1973/caminata/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">Arquitectura</a>
+        <a href="https://github.com/Karnak1973/caminata/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Licencia</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      const themeBtn = document.getElementById("themeToggle");
+      const saved = localStorage.getItem("caminata-theme");
+      if (saved === "dark" || saved === "light") {
+        root.setAttribute("data-theme", saved);
+      }
+
+      function updateThemeLabel() {
+        const current = root.getAttribute("data-theme");
+        const systemDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        const isDark = current === "dark" || (!current && systemDark);
+        themeBtn.textContent = isDark ? "Claro" : "Oscuro";
+      }
+
+      updateThemeLabel();
+      themeBtn.addEventListener("click", function () {
+        const current = root.getAttribute("data-theme");
+        const systemDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        const next = (current === "dark" || (!current && systemDark)) ? "light" : "dark";
+        root.setAttribute("data-theme", next);
+        localStorage.setItem("caminata-theme", next);
+        updateThemeLabel();
+      });
+
+      const copyBtn = document.getElementById("copyLinkBtn");
+      const feedback = document.getElementById("copyFeedback");
+      const downloadUrl = document.getElementById("downloadBtn").href;
+      copyBtn.addEventListener("click", async function () {
+        try {
+          await navigator.clipboard.writeText(downloadUrl);
+          feedback.textContent = "Enlace de descarga copiado al portapapeles.";
+        } catch (err) {
+          feedback.textContent = downloadUrl;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

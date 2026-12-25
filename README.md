@@ -4,9 +4,11 @@
 
 # Caminata
 
-Aplicación Android nativa **100% local-first** (Kotlin + Jetpack Compose + Material 3) para caminata guiada, telemetría híbrida con y sin GPS, aprendizaje automático incremental en el dispositivo, recomendación offline de audio y navegación con mapas vectoriales y estimación personalizada de tiempos.
+Aplicación Android nativa **100% local-first** (Kotlin + Jetpack Compose + Material 3) para caminata guiada, telemetría híbrida con y sin GPS, aprendizaje automático incremental en el dispositivo, recomendación offline de audio, rutas peatonales reales, **Vista AR** y navegación con mapas vectoriales.
 
-Consulta el diseño técnico completo y el modelo de datos evolutivo en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Web y descarga directa (GitHub Pages):** https://karnak1973.github.io/caminata/
+- **Último APK para Android:** https://github.com/Karnak1973/caminata/releases/latest/download/caminata-android.apk
+- **Diseño técnico completo:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## Funcionalidades implementadas
 
@@ -32,15 +34,18 @@ Consulta el diseño técnico completo y el modelo de datos evolutivo en [docs/AR
 - **Estimador personalizado de tiempos** (`PersonalizedEtaEstimator`): discretización cada `50 m`, lector binario **SRTM `.hgt`** (`SrtmHgtElevationProvider`) y mezcla de la función de Tobler con los pesos RLS aprendidos (**Entreno / Zona 2 / Relax**).
 - **Rutas cercanas interesantes**: caché espacial en Room (`lat_bucket`, `lon_bucket`), consulta opcional a **Overpass API** (OpenStreetMap, TTL 30 días), importación de POIs GeoJSON y generador offline de rutas circulares evitando vías rápidas (`LocalWalkGraphRouter`).
 
-### Experiencia y Coaching
+### Experiencia, AR y Coaching
+- **Vista AR ligera (`CameraX` + sensores)**: muestra distancias y minutos estimados flotando sobre la cámara hacia parques, miradores, senderos y próximos tramos de tu ruta OSM, con modo brújula de respaldo.
+- **Mapas OpenFreeMap + `.pmtiles`**: calles reales sin API key desde el primer arranque (caché automática) y prioridad a `.pmtiles` locales para uso 100% offline.
+- **Rutas circulares por calles reales**: enrutado peatonal OpenStreetMap (`routing.openstreetmap.de/routed-foot`) con caché local en disco y bucles angulares amplios.
 - **Tema `Sistema / Claro / Oscuro`** persistido en DataStore, con adaptación automática de barras del sistema, MapLibre y `RelativePdrCanvas`.
-- **Retos con avisos por voz** (`ChallengeCoach`): presets rápidos (`3 km · 30m`, `5 km · 45m`, `8 km · 75m`) o metas personalizadas, barra de progreso en vivo, proyección de llegada, ritmo requerido `/km` y avisos de voz accionables (bajada de ritmo, ritmo poco realista, hito del 50%, tiempo agotado y finalización).
+- **Retos y voz `es-ES`** (`ChallengeCoach` + `OfflineTtsCoach`): avisos en **kilómetros por hora** basados en desfase real (sin contradicciones con Zona 2), selector de voces en español de España y botón de prueba en **Perfil**.
 
 ## Requisitos y arquitectura
 
 - **Min SDK**: 26 (Android 8.0+) · **Compile / Target SDK**: 35 · **JDK**: 17
 - **Stack**: Kotlin `2.0.21`, Jetpack Compose + Material 3, MVVM + Clean Local-First (`ui` / `domain` / `data` / `service`), Hilt + KSP, Room (`v1 → v2 → v3`), DataStore, Coroutines/`StateFlow`, `WorkManager`, `Media3 ExoPlayer`, `MapLibre Native`, `OkHttp`.
-- La capa `domain` es **Kotlin puro** (sin dependencias de Android), cubierta por 26 tests unitarios JVM.
+- La capa `domain` es **Kotlin puro** (sin dependencias de Android), cubierta por **43 tests unitarios JVM**.
 
 ## Compilación y pruebas
 
