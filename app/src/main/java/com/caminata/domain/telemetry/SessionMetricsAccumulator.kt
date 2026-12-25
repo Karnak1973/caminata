@@ -10,6 +10,7 @@ import com.caminata.domain.model.TrackPoint
 import com.caminata.domain.model.TrackingSource
 import com.caminata.domain.model.WalkMode
 import com.caminata.domain.model.WalkSession
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -50,6 +51,14 @@ class SessionMetricsAccumulator(
     private var ttsEnabled: Boolean = true
     private var locationProviderName: String = "Fused"
 
+    // PDR local ENU -> WGS-84 projection anchor (for showing PDR + network triangulation on the street map)
+    private var pdrAnchorLat: Double? = null
+    private var pdrAnchorLon: Double? = null
+    private var pdrCosAnchorLat: Double = 1.0
+    private var lastPdrStepTimestampMs: Long = 0L
+    private var lastRelXM: Double = 0.0
+    private var lastRelYM: Double = 0.0
+
     // Step cadence tracking over a 15-second sliding window
     private val stepTimestampsMs = ArrayDeque<Long>()
     private var totalStepCount: Int = 0
@@ -77,7 +86,8 @@ class SessionMetricsAccumulator(
         startTimeMs: Long,
         baseStrideMeters: Double,
         ttsEnabled: Boolean,
-        trackingSource: TrackingSource = TrackingSource.GPS
+        trackingSource: TrackingSource = TrackingSource.GPS,
+        pdrAnchorLatLon: LatLon? = null
     ) {
         kalmanFilter.reset()
         elevationProcessor.reset()
@@ -102,6 +112,12 @@ class SessionMetricsAccumulator(
         currentLatLon = null
         lastAccuracyM = null
         currentHeartRateBpm = null
+        pdrAnchorLat = null
+        pdrAnchorLon = null
+        pdrCosAnchorLat = 1.0
+        lastPdrStepTimestampMs = 0L
+        lastRelXM = 0.0
+        lastRelYM = 0.0
 
         stepTimestampsMs.clear()
         totalStepCount = 0
@@ -123,6 +139,13 @@ class SessionMetricsAccumulator(
         relativePath.clear()
         if (trackingSource == TrackingSource.PDR) {
             relativePath.add(PdrPoint(0f, 0f, 0f))
+            if (pdrAnchorLatLon != null) {
+                pdrAnchorLat = pdrAnchorLatLon.lat
+                pdrAnchorLon = pdrAnchorLatLon.lon
+                pdrCosAnchorLat = cos(Math.toRadians(pdrAnchorLatLon.lat)).coerceAtLeast(1e-6)
+                currentLatLon = pdrAnchorLatLon
+                pathCoordinates.add(pdrAnchorLatLon)
+            }
         }
     }
 
@@ -197,6 +220,15 @@ class SessionMetricsAccumulator(
 
         val relPt = PdrPoint(step.relXM.toFloat(), step.relYM.toFloat(), step.headingDeg)
         relativePath.add(relPt)
+        lastRelXM = step.relXM
+        lastRelYM = step.relYM
+        lastPdrStepTimestampMs = step.timestampMs
+
+        val projectedLatLon = projectPdrToLatLon(step.relXM, step.relYM)
+        if (projectedLatLon != null) {
+            currentLatLon = projectedLatLon
+            appendPathCoordinateIfMoved(projectedLatLon)
+        }
 
         val elev = elevationProcessor.currentState()
         val newSplit = maybeCloseKmSplit(
@@ -209,9 +241,9 @@ class SessionMetricsAccumulator(
             sessionId = activeSessionId,
             timestampMs = step.timestampMs,
             source = TrackingSource.PDR,
-            lat = null,
-            lon = null,
-            accuracyM = null,
+            lat = projectedLatLon?.lat,
+            lon = projectedLatLon?.lon,
+            accuracyM = lastAccuracyM,
             relXM = relPt.relXM,
             relYM = relPt.relYM,
             speedMps = currentSpeedMps.toFloat(),
@@ -222,6 +254,109 @@ class SessionMetricsAccumulator(
             rejectedOutlier = false
         )
         return ProcessedFixOutput(point, newSplit, currentTelemetry())
+    }
+
+    /**
+     * Integrates a Wi-Fi / cell tower network triangulation fix while in `Sin GPS (PDR)` mode.
+     * Anchors the local ENU frame if unanchored, or gently corrects inertial drift without jumping.
+     */
+    fun onNetworkTriangulationFix(fix: LocationFix): ProcessedFixOutput? {
+        val activeSessionId = sessionId ?: return null
+        if (status != SessionStatus.TRACKING || trackingSource != TrackingSource.PDR) return null
+
+        val deltaMs = (fix.timestampMs - lastActiveTimestampMs).coerceAtLeast(0L)
+        movingDurationMs += deltaMs
+        lastActiveTimestampMs = fix.timestampMs
+        lastAccuracyM = fix.accuracyM
+
+        val aLat = pdrAnchorLat
+        val aLon = pdrAnchorLon
+        if (aLat == null || aLon == null) {
+            val cosLat = cos(Math.toRadians(fix.lat)).coerceAtLeast(1e-6)
+            pdrAnchorLat = fix.lat - Math.toDegrees(lastRelYM / EARTH_RADIUS_M)
+            pdrAnchorLon = fix.lon - Math.toDegrees(lastRelXM / (EARTH_RADIUS_M * cosLat))
+            pdrCosAnchorLat = cos(Math.toRadians(pdrAnchorLat!!)).coerceAtLeast(1e-6)
+            val anchored = LatLon(fix.lat, fix.lon)
+            currentLatLon = anchored
+            appendPathCoordinateIfMoved(anchored)
+        } else if (fix.accuracyM <= 120f) {
+            val currentProj = projectPdrToLatLon(lastRelXM, lastRelYM) ?: LatLon(aLat, aLon)
+            val errEastM = Math.toRadians(fix.lon - currentProj.lon) * EARTH_RADIUS_M * pdrCosAnchorLat
+            val errNorthM = Math.toRadians(fix.lat - currentProj.lat) * EARTH_RADIUS_M
+            val errDistM = hypot(errEastM, errNorthM)
+            val stepsRecent = lastPdrStepTimestampMs > 0L && (fix.timestampMs - lastPdrStepTimestampMs) < 10_000L
+
+            if (stepsRecent && errDistM >= 2.0) {
+                val maxStepM = 15.0
+                val corrDist = (errDistM * 0.20).coerceAtMost(maxStepM)
+                val scale = corrDist / errDistM
+                pdrAnchorLat = aLat + Math.toDegrees((errNorthM * scale) / EARTH_RADIUS_M)
+                pdrAnchorLon = aLon + Math.toDegrees((errEastM * scale) / (EARTH_RADIUS_M * pdrCosAnchorLat))
+                val updated = projectPdrToLatLon(lastRelXM, lastRelYM)
+                if (updated != null) {
+                    currentLatLon = updated
+                    appendPathCoordinateIfMoved(updated)
+                }
+            } else if (!stepsRecent && fix.accuracyM <= 80f && errDistM >= 3.0) {
+                val maxStepM = 35.0
+                val corrDist = (errDistM * 0.45).coerceAtMost(maxStepM)
+                val scale = corrDist / errDistM
+                pdrAnchorLat = aLat + Math.toDegrees((errNorthM * scale) / EARTH_RADIUS_M)
+                pdrAnchorLon = aLon + Math.toDegrees((errEastM * scale) / (EARTH_RADIUS_M * pdrCosAnchorLat))
+                if (corrDist >= 8.0) {
+                    totalDistanceM += corrDist
+                }
+                val updated = projectPdrToLatLon(lastRelXM, lastRelYM)
+                if (updated != null) {
+                    currentLatLon = updated
+                    appendPathCoordinateIfMoved(updated)
+                }
+            }
+        }
+
+        val elev = elevationProcessor.currentState()
+        val newSplit = maybeCloseKmSplit(
+            sessionId = activeSessionId,
+            elevGainM = elev.cumulativeGainM.toDouble(),
+            elevLossM = elev.cumulativeLossM.toDouble()
+        )
+        val coord = currentLatLon
+        val point = TrackPoint(
+            sessionId = activeSessionId,
+            timestampMs = fix.timestampMs,
+            source = TrackingSource.PDR,
+            lat = coord?.lat,
+            lon = coord?.lon,
+            accuracyM = fix.accuracyM,
+            relXM = lastRelXM.toFloat(),
+            relYM = lastRelYM.toFloat(),
+            speedMps = currentSpeedMps.toFloat(),
+            altitudeM = elev.currentAltitudeM,
+            headingDeg = currentHeadingDeg,
+            cadenceSpm = lastCadenceSpm.takeIf { it > 0 },
+            heartRateBpm = currentHeartRateBpm,
+            rejectedOutlier = false
+        )
+        return ProcessedFixOutput(point, newSplit, currentTelemetry())
+    }
+
+    private fun projectPdrToLatLon(relXM: Double, relYM: Double): LatLon? {
+        val aLat = pdrAnchorLat ?: return null
+        val aLon = pdrAnchorLon ?: return null
+        val lat = aLat + Math.toDegrees(relYM / EARTH_RADIUS_M)
+        val lon = aLon + Math.toDegrees(relXM / (EARTH_RADIUS_M * pdrCosAnchorLat))
+        return LatLon(lat, lon)
+    }
+
+    private fun appendPathCoordinateIfMoved(coord: LatLon) {
+        if (pathCoordinates.isEmpty() ||
+            hypot(
+                (coord.lat - pathCoordinates.last().lat) * 111_320.0,
+                (coord.lon - pathCoordinates.last().lon) * 85_000.0
+            ) >= 1.5
+        ) {
+            pathCoordinates.add(coord)
+        }
     }
 
     fun onTick(nowMs: Long): LiveTelemetry {
@@ -487,5 +622,6 @@ class SessionMetricsAccumulator(
 
     companion object {
         private const val CADENCE_WINDOW_MS = 15_000L
+        private const val EARTH_RADIUS_M = 6_371_000.0
     }
 }

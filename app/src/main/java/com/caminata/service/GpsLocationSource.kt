@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
+import com.caminata.domain.model.LatLon
 import com.caminata.domain.model.LocationFix
 import com.caminata.domain.model.WalkMode
 import com.google.android.gms.common.ConnectionResult
@@ -84,6 +85,72 @@ class GpsLocationSource @Inject constructor(
         watchdogDelayMs = 5_000L,
         maxLastKnownAgeMs = 600_000L
     )
+
+    @SuppressLint("MissingPermission")
+    fun getLastKnownAnchor(): LatLon? {
+        if (!hasLocationPermission()) return null
+        val lm = locationManager ?: return null
+        val net = runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
+        val gps = runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
+        val passive = runCatching { lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER) }.getOrNull()
+        val best = listOfNotNull(net, gps, passive).maxByOrNull { it.time } ?: return null
+        return LatLon(best.latitude, best.longitude)
+    }
+
+    /**
+     * Wi-Fi + cell tower network triangulation ONLY (zero GPS radio usage).
+     * Used in `Sin GPS (PDR)` mode to anchor and gently correct inertial dead-reckoning drift.
+     */
+    @SuppressLint("MissingPermission")
+    fun networkTriangulationUpdates(): Flow<LocationFix> = callbackFlow {
+        if (!hasLocationPermission()) {
+            close()
+            return@callbackFlow
+        }
+        val lm = locationManager ?: run {
+            close()
+            return@callbackFlow
+        }
+
+        val lastNet = runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
+        if (lastNet != null) {
+            val ageMs = System.currentTimeMillis() - lastNet.time
+            if (ageMs in -10_000L..600_000L) {
+                trySend(lastNet.toFix(providerOverride = "network_triangulation"))
+            }
+        }
+
+        val networkEnabled = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+        if (!networkEnabled) {
+            awaitClose { }
+            return@callbackFlow
+        }
+
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                trySend(location.toFix(providerOverride = "network_triangulation"))
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+            override fun onProviderEnabled(provider: String) = Unit
+            override fun onProviderDisabled(provider: String) = Unit
+        }
+
+        runCatching {
+            lm.requestLocationUpdates(
+                LocationManager.NETWORK_PROVIDER,
+                5_000L,
+                5f,
+                listener,
+                Looper.getMainLooper()
+            )
+        }
+
+        awaitClose {
+            runCatching { lm.removeUpdates(listener) }
+        }
+    }
 
     @SuppressLint("MissingPermission")
     private fun streamLocationUpdates(

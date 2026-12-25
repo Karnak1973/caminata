@@ -11,6 +11,8 @@ import com.caminata.domain.model.UserProfile
 import com.caminata.domain.model.WalkMode
 import com.caminata.domain.repository.UserProfileRepository
 import com.caminata.service.BleHeartRateSource
+import com.caminata.service.OfflineTtsCoach
+import com.caminata.service.TtsVoiceOption
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +27,9 @@ import javax.inject.Inject
 data class ProfileUiState(
     val profile: UserProfile = UserProfile(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val ttsVoiceName: String? = null,
+    val availableSpainVoices: List<TtsVoiceOption> = emptyList(),
+    val selectedVoiceName: String? = null,
     val pmtilesFilePath: String? = null,
     val pmtilesSizeMb: Float? = null,
     val bleDeviceAddress: String? = null,
@@ -42,11 +47,16 @@ class ProfileViewModel @Inject constructor(
     private val userProfileRepository: UserProfileRepository,
     private val preferences: CaminataPreferences,
     private val offlineMapConfigProvider: OfflineMapConfigProvider,
-    private val bleHeartRateSource: BleHeartRateSource
+    private val bleHeartRateSource: BleHeartRateSource,
+    private val offlineTtsCoach: OfflineTtsCoach
 ) : ViewModel() {
 
     private val statusMessage = MutableStateFlow<String?>(null)
     private val profileSaveStatus = MutableStateFlow<Pair<String, Boolean>?>(null)
+
+    init {
+        offlineTtsCoach.warmUp()
+    }
 
     val uiState: StateFlow<ProfileUiState> = combine(
         userProfileRepository.observeProfile(),
@@ -56,8 +66,12 @@ class ProfileViewModel @Inject constructor(
             bleHeartRateSource.isScanning,
             bleHeartRateSource.discoveredDevices
         ) { conn, scan, list -> Triple(conn, scan, list) },
-        combine(statusMessage, profileSaveStatus) { msg, saveMsg -> msg to saveMsg }
-    ) { profile, prefs, (bleConn, bleScan, bleList), (msg, saveMsg) ->
+        combine(statusMessage, profileSaveStatus) { msg, saveMsg -> msg to saveMsg },
+        combine(
+            offlineTtsCoach.availableSpainVoices,
+            offlineTtsCoach.selectedVoiceName
+        ) { voices, selected -> voices to selected }
+    ) { profile, prefs, (bleConn, bleScan, bleList), (msg, saveMsg), (voices, selectedVoice) ->
         val sizeMb = prefs.pmtilesFilePath?.let { path ->
             val f = File(path)
             if (f.exists()) f.length() / (1024f * 1024f) else null
@@ -65,6 +79,9 @@ class ProfileViewModel @Inject constructor(
         ProfileUiState(
             profile = profile,
             themeMode = prefs.themeMode,
+            ttsVoiceName = prefs.ttsVoiceName,
+            availableSpainVoices = voices,
+            selectedVoiceName = selectedVoice ?: prefs.ttsVoiceName,
             pmtilesFilePath = prefs.pmtilesFilePath,
             pmtilesSizeMb = sizeMb,
             bleDeviceAddress = prefs.bleHrDeviceAddress,
@@ -163,5 +180,18 @@ class ProfileViewModel @Inject constructor(
         viewModelScope.launch {
             preferences.setThemeMode(mode)
         }
+    }
+
+    fun selectTtsVoice(voiceName: String?) {
+        viewModelScope.launch {
+            preferences.setTtsVoiceName(voiceName)
+            offlineTtsCoach.applyPreferredVoice(voiceName)
+            offlineTtsCoach.speakSample()
+        }
+    }
+
+    fun testTtsVoice() {
+        offlineTtsCoach.applyPreferredVoice(uiState.value.ttsVoiceName)
+        offlineTtsCoach.speakSample()
     }
 }

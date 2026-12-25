@@ -1,6 +1,7 @@
 package com.caminata.ui.profile
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -46,6 +48,7 @@ fun ProfileScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
 
     var heightText by remember { mutableStateOf(state.profile.heightCm.toInt().toString()) }
     var weightText by remember { mutableStateOf(state.profile.weightKg?.toString().orEmpty()) }
@@ -115,6 +118,73 @@ fun ProfileScreen(
                             label = { Text(item.displayName) },
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                }
+            }
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Voz de avisos (Español de España)", style = MaterialTheme.typography.titleMedium)
+                if (state.availableSpainVoices.isEmpty()) {
+                    Text(
+                        text = "No se detectaron voces offline es-ES instaladas. Pulsa Ajustes TTS para descargar el paquete de Español (España).",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else if (state.availableSpainVoices.size == 1) {
+                    Text(
+                        text = "Voz activa: ${state.availableSpainVoices.first().label}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else {
+                    Text(
+                        text = "Elige la voz en español de España:",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    state.availableSpainVoices.chunked(2).forEach { rowVoices ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowVoices.forEach { voice ->
+                                FilterChip(
+                                    selected = state.selectedVoiceName == voice.name,
+                                    onClick = { viewModel.selectTtsVoice(voice.name) },
+                                    label = { Text(voice.label, maxLines = 1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (rowVoices.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { viewModel.testTtsVoice() },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Probar voz")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Ajustes TTS")
                     }
                 }
             }
@@ -233,7 +303,7 @@ fun ProfileScreen(
                 val mapInfo = if (state.pmtilesSizeMb != null) {
                     "Archivo activo: region.pmtiles (${String.format(Locale.US, "%.1f", state.pmtilesSizeMb)} MB)"
                 } else {
-                    "Sin mapa regional importado. Se muestra el fondo offline básico con tu ruta GPS."
+                    "Sin mapa regional importado. Se usa OpenFreeMap (con caché local) e importar un .pmtiles permite uso 100% offline."
                 }
                 Text(mapInfo, style = MaterialTheme.typography.bodyMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

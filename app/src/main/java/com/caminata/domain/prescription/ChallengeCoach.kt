@@ -4,6 +4,7 @@ import com.caminata.domain.model.ChallengeProgress
 import com.caminata.domain.model.ChallengeStatus
 import com.caminata.domain.model.CoachingCue
 import com.caminata.domain.model.WalkChallenge
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -14,15 +15,15 @@ data class ChallengeEvaluation(
 
 /**
  * Evaluates live progress against a user-defined walking challenge (distance + target time)
- * and produces actionable offline Spanish voice prompts whenever the user slows down,
- * falls behind projected finish time, hits the 50% milestone, expires, or completes the goal.
+ * and produces actionable offline Spanish (es-ES) voice prompts using real schedule lag
+ * (never exploding to multi-hour projections on slow starts) and natural km/h phrasing.
  */
 class ChallengeCoach(
     private val warmupMs: Long = 45_000L,
     private val cooldownMs: Long = 90_000L,
     private val behindDelayThresholdSec: Int = 45,
     private val slightlyBehindDelaySec: Int = 15,
-    private val unrealisticMinPaceSecPerKm: Float = 330f // faster than 5:30 /km walking
+    private val unrealisticMinPaceSecPerKm: Float = 330f // faster than 5:30 /km (~10.9 km/h) walking
 ) {
     private var lastCueTimestampMs: Long? = null
     private var completedAnnounced: Boolean = false
@@ -56,9 +57,9 @@ class ChallengeCoach(
         if (distanceM >= targetDistM) {
             val delta = elapsedSec - targetDurSec
             val advice = if (delta <= 0) {
-                "¡Objetivo cumplido con ${formatMinutesRounded(abs(delta))} de margen!"
+                "¡Objetivo cumplido con ${formatDurationSpeech(abs(delta))} de margen!"
             } else {
-                "Reto completado ${formatMinutesRounded(delta)} después del tiempo objetivo."
+                "Reto completado ${formatDurationSpeech(delta)} después del tiempo objetivo."
             }
             val progress = ChallengeProgress(
                 challenge = challenge,
@@ -84,7 +85,7 @@ class ChallengeCoach(
         // 2. Time expired before reaching target distance
         if (remainingTimeSec <= 0) {
             val remKm = remainingDistM / 1000f
-            val advice = "Tiempo objetivo cumplido. Te faltan ${formatDistanceEs(remKm)} km para cerrar el reto; mantén paso constante hasta terminar."
+            val advice = "Tiempo objetivo cumplido. Te faltan ${formatDistanceEs(remKm)} kilómetros para cerrar el reto; mantén paso constante hasta terminar."
             val progress = ChallengeProgress(
                 challenge = challenge,
                 status = ChallengeStatus.TIME_EXPIRED,
@@ -106,7 +107,12 @@ class ChallengeCoach(
             return ChallengeEvaluation(progress, cue)
         }
 
-        // 3. Active projection blending average speed and current instantaneous speed
+        // 3. Real schedule lag (positive = behind schedule right now, negative = ahead)
+        val targetSpeedMps = challenge.targetSpeedMps.coerceAtLeast(0.5f)
+        val expectedElapsedSec = distanceM / targetSpeedMps
+        val delaySec = (elapsedSec - expectedElapsedSec).roundToInt()
+
+        // Blended speed used only for realistic finish projections & current km/h speech
         val avgSpeed = if (elapsedSec > 0) distanceM / elapsedSec else 0f
         val effectiveSpeed = when {
             currentSpeedMps >= 0.35f && avgSpeed >= 0.35f -> 0.55f * avgSpeed + 0.45f * currentSpeedMps
@@ -115,26 +121,20 @@ class ChallengeCoach(
             else -> 0f
         }
 
-        val projectedFinishSec = if (effectiveSpeed >= 0.25f) {
-            (elapsedSec + remainingDistM / effectiveSpeed).roundToInt()
+        val maxReasonableFinishSec = (targetDurSec * 2).coerceAtLeast(targetDurSec + 1800)
+        val projectedFinishSec = if (distanceM >= 150f && effectiveSpeed >= 0.55f) {
+            (elapsedSec + remainingDistM / effectiveSpeed).roundToInt().coerceAtMost(maxReasonableFinishSec)
         } else {
             null
         }
 
-        val delaySec = projectedFinishSec?.let { it - targetDurSec }
-            ?: if (elapsedSec >= 30) {
-                // Stopped early: estimate delay conservatively using remaining distance at target pace
-                val estRemAtTarget = remainingDistM / challenge.targetSpeedMps.coerceAtLeast(0.5f)
-                (elapsedSec + estRemAtTarget - targetDurSec).roundToInt()
-            } else {
-                0
-            }
-
-        val requiredPaceSecPerKm = (remainingTimeSec / (remainingDistM / 1000f)).coerceIn(60f, 3599f)
-        val requiredSpeedMps = 1000.0 / requiredPaceSecPerKm.toDouble()
-        val requiredCadence = ((requiredSpeedMps / baseStrideMeters.coerceIn(0.45, 1.15)) * 60.0).roundToInt()
+        val requiredKmh = ((remainingDistM / remainingTimeSec.toFloat()) * 3.6f).coerceIn(0.5f, 25f)
+        val requiredSpeedMps = requiredKmh / 3.6f
+        val requiredPaceSecPerKm = (1000f / requiredSpeedMps).coerceIn(60f, 3599f)
+        val currentKmh = effectiveSpeed * 3.6f
+        val requiredCadence = ((requiredSpeedMps.toDouble() / baseStrideMeters.coerceIn(0.45, 1.15)) * 60.0).roundToInt()
         val cadenceDelta = if (currentCadenceSpm > 0) {
-            (requiredCadence - currentCadenceSpm).coerceIn(4, 25)
+            (requiredCadence - currentCadenceSpm).takeIf { it >= 4 }?.coerceAtMost(25)
         } else {
             null
         }
@@ -146,24 +146,29 @@ class ChallengeCoach(
             else -> ChallengeStatus.ON_TRACK
         }
 
-        val reqPaceText = formatPaceSpeech(requiredPaceSecPerKm)
-        val delayText = formatMinutesRounded(delaySec.coerceAtLeast(0))
+        val reqKmhText = formatOneDecimalEs(requiredKmh)
+        val currKmhText = formatOneDecimalEs(currentKmh)
+        val delayText = formatDurationSpeech(delaySec.coerceAtLeast(0))
         val advice = when (status) {
             ChallengeStatus.ON_TRACK -> {
                 if (delaySec <= -30) {
-                    "Vas bien: llevas ${formatMinutesRounded(abs(delaySec))} de ventaja. Mantén el ritmo actual."
+                    "Vas bien: llevas ${formatDurationSpeech(abs(delaySec))} de ventaja. Mantén el ritmo actual."
                 } else {
-                    "Vas en tiempo para completar tu reto. Sostén la cadencia."
+                    "Vas en tiempo para completar tu reto. Mantén el ritmo actual."
                 }
             }
             ChallengeStatus.SLIGHTLY_BEHIND ->
-                "Vas un poco justo ($delayText de retraso). Ajusta hacia $reqPaceText por km."
+                "Llevas $delayText de retraso respecto al reto. Sube ligeramente hacia $reqKmhText kilómetros por hora."
             ChallengeStatus.BEHIND -> {
                 val cadencePart = cadenceDelta?.let { ", subiendo unos $it pasos por minuto" }.orEmpty()
-                "Vas $delayText por detrás de tu reto. Acelera a $reqPaceText por km$cadencePart para llegar a tiempo."
+                if (currentKmh >= 1.5f) {
+                    "Llevas $delayText de retraso respecto al reto. Vas a $currKmhText y necesitas $reqKmhText kilómetros por hora$cadencePart para llegar a tiempo."
+                } else {
+                    "Llevas $delayText de retraso respecto al reto. Sube a $reqKmhText kilómetros por hora$cadencePart para llegar a tiempo."
+                }
             }
             ChallengeStatus.UNREALISTIC ->
-                "El ritmo necesario ($reqPaceText/km) es muy exigente para caminata. Mantén un paso firme y constante para acercarte lo máximo posible."
+                "Para cumplir el reto necesitarías ir a $reqKmhText kilómetros por hora, un ritmo demasiado exigente caminando. Mantén un paso firme y constante para acercarte lo máximo posible."
             ChallengeStatus.COMPLETED, ChallengeStatus.TIME_EXPIRED -> ""
         }
 
@@ -180,8 +185,10 @@ class ChallengeCoach(
         )
 
         val elapsedMs = elapsedSec * 1000L
+        val hasEnoughMovement = distanceM >= 120f || elapsedSec >= 90
         val canSpeak = ttsEnabled &&
             elapsedMs >= warmupMs &&
+            hasEnoughMovement &&
             (lastCueTimestampMs == null || (timestampMs - lastCueTimestampMs!!) >= cooldownMs)
 
         val cue = when {
@@ -209,23 +216,30 @@ class ChallengeCoach(
         return ChallengeEvaluation(progress, cue)
     }
 
-    private fun formatPaceSpeech(paceSecPerKm: Float): String {
-        val total = paceSecPerKm.roundToInt().coerceIn(60, 3599)
-        val min = total / 60
-        val sec = total % 60
-        return if (sec == 0) "$min:00" else "$min:${sec.toString().padStart(2, '0')}"
-    }
-
-    private fun formatMinutesRounded(seconds: Int): String {
+    private fun formatDurationSpeech(seconds: Int): String {
         val safe = seconds.coerceAtLeast(0)
-        return if (safe >= 90) {
-            val mins = ((safe + 30) / 60).coerceAtLeast(1)
-            if (mins == 1) "1 minuto" else "$mins minutos"
-        } else {
-            "$safe segundos"
+        return when {
+            safe < 90 -> "$safe segundos"
+            safe < 3600 -> {
+                val mins = ((safe + 30) / 60).coerceAtLeast(1)
+                if (mins == 1) "1 minuto" else "$mins minutos"
+            }
+            else -> {
+                val hours = safe / 3600
+                val remMins = ((safe % 3600) + 30) / 60
+                val hText = if (hours == 1) "1 hora" else "$hours horas"
+                when {
+                    remMins <= 0 -> hText
+                    remMins == 1 -> "$hText y 1 minuto"
+                    else -> "$hText y $remMins minutos"
+                }
+            }
         }
     }
 
+    private fun formatOneDecimalEs(value: Float): String =
+        String.format(Locale("es", "ES"), "%.1f", value)
+
     private fun formatDistanceEs(km: Float): String =
-        String.format("%.2f", km).replace('.', ',')
+        String.format(Locale("es", "ES"), "%.2f", km)
 }

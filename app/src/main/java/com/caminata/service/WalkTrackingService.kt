@@ -24,6 +24,7 @@ import com.caminata.domain.ml.FatigueCurveAnalyzer
 import com.caminata.domain.ml.IncrementalRlsModel
 import com.caminata.domain.ml.StrideCalibrator
 import com.caminata.domain.ml.StrideCalibrationSegment
+import com.caminata.domain.model.LatLon
 import com.caminata.domain.model.SessionStatus
 import com.caminata.domain.model.TrackPoint
 import com.caminata.domain.model.TrackingSource
@@ -74,6 +75,8 @@ class WalkTrackingService : LifecycleService() {
     private var currentStrideMeters: Double = 0.72
     private var lastChallengeTickMs: Long = 0L
     private var imuJob: Job? = null
+    private var networkJob: Job? = null
+    private var lastSpokenCueTimestampMs: Long = 0L
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var gpsJob: Job? = null
@@ -134,6 +137,7 @@ class WalkTrackingService : LifecycleService() {
         currentTrackingSource = source
         activeChallenge = challenge
         lastChallengeTickMs = 0L
+        lastSpokenCueTimestampMs = 0L
         val sessionId = UUID.randomUUID().toString()
         currentSessionId = sessionId
         val startMs = System.currentTimeMillis()
@@ -149,6 +153,7 @@ class WalkTrackingService : LifecycleService() {
             val profile = userProfileRepository.getProfile()
             val prefs = preferences.preferencesFlow.first()
             ttsEnabled = prefs.ttsEnabled
+            offlineTtsCoach.applyPreferredVoice(prefs.ttsVoiceName)
             maxHrBpm = profile.maxHrBpm
             currentFatigueSnapshot = walkRepository.computeFatigue7dSnapshot(startMs)
 
@@ -162,9 +167,16 @@ class WalkTrackingService : LifecycleService() {
             val recentSplits = walkRepository.getRecentSplits(limit = 80)
             val fatiguePlan = fatigueCurveAnalyzer.analyze(recentSplits)
 
+            val pdrAnchor = if (source == TrackingSource.PDR) {
+                controller.previewFix.value?.let { LatLon(it.lat, it.lon) }
+                    ?: gpsLocationSource.getLastKnownAnchor()
+            } else {
+                null
+            }
             pdrNavigator.reset(heightCm = profile.heightCm)
             accumulator.setLocationProviderName(
                 when {
+                    source == TrackingSource.PDR && pdrAnchor != null -> "PDR + Red"
                     source == TrackingSource.PDR -> "PDR (IMU)"
                     gpsLocationSource.isPlayServicesAvailable() -> "Fused"
                     else -> "GNSS"
@@ -182,7 +194,8 @@ class WalkTrackingService : LifecycleService() {
                 startTimeMs = startMs,
                 baseStrideMeters = baseStride,
                 ttsEnabled = ttsEnabled,
-                trackingSource = source
+                trackingSource = source,
+                pdrAnchorLatLon = pdrAnchor
             )
             coachingEngine.reset()
             challengeCoach.reset()
@@ -206,9 +219,10 @@ class WalkTrackingService : LifecycleService() {
             if (ttsEnabled && (mode != WalkMode.RELAX || challenge != null)) {
                 val label = if (source == TrackingSource.PDR) "sin GPS" else "con GPS"
                 val challengePart = challenge?.let {
-                    " Reto fijado: ${String.format("%.1f", it.targetDistanceKm)} kilómetros en ${it.targetDurationMin} minutos."
+                    val kmStr = String.format(java.util.Locale("es", "ES"), "%.1f", it.targetDistanceKm)
+                    " Reto fijado: $kmStr kilómetros en ${it.targetDurationMin} minutos."
                 }.orEmpty()
-                offlineTtsCoach.speak("Iniciando caminata $label en modo ${mode.displayName}.$challengePart")
+                speakCoachingCue("Iniciando caminata $label en modo ${mode.displayName}.$challengePart", startMs, bypassGap = true, flush = true)
             }
         }
     }
@@ -216,6 +230,7 @@ class WalkTrackingService : LifecycleService() {
     private fun startCollectors(mode: WalkMode, source: TrackingSource) {
         gpsJob?.cancel()
         imuJob?.cancel()
+        networkJob?.cancel()
         stepJob?.cancel()
         baroJob?.cancel()
         hrJob?.cancel()
@@ -238,25 +253,51 @@ class WalkTrackingService : LifecycleService() {
                         launch(Dispatchers.IO) { walkRepository.insertKmSplit(split) }
                         coachingEngine.buildKmSplitCue(mode, split, step.timestampMs, ttsEnabled)?.let { cue ->
                             controller.postCueMessage(cue.message)
-                            offlineTtsCoach.speak(cue.message)
+                            speakCoachingCue(cue.message, step.timestampMs, bypassGap = true)
                         }
                     }
-                    coachingEngine.evaluateSample(
-                        mode = mode,
-                        cadenceSpm = output.telemetry.currentCadenceSpm,
-                        timestampMs = step.timestampMs,
-                        ttsEnabled = ttsEnabled,
-                        heartRateBpm = output.telemetry.currentHeartRateBpm,
-                        maxHrBpm = maxHrBpm,
-                        fatigue7d = currentFatigueSnapshot.toDouble(),
-                        kmAccumulated = output.telemetry.totalDistanceM / 1000.0
-                    )?.let { cue ->
-                        controller.postCueMessage(cue.message)
-                        offlineTtsCoach.speak(cue.message)
+                    if (activeChallenge == null) {
+                        coachingEngine.evaluateSample(
+                            mode = mode,
+                            cadenceSpm = output.telemetry.currentCadenceSpm,
+                            timestampMs = step.timestampMs,
+                            ttsEnabled = ttsEnabled,
+                            heartRateBpm = output.telemetry.currentHeartRateBpm,
+                            maxHrBpm = maxHrBpm,
+                            fatigue7d = currentFatigueSnapshot.toDouble(),
+                            kmAccumulated = output.telemetry.totalDistanceM / 1000.0
+                        )?.let { cue ->
+                            controller.postCueMessage(cue.message)
+                            speakCoachingCue(cue.message, step.timestampMs)
+                        }
                     }
                     if (step.timestampMs - lastDbSyncMs >= DB_FLUSH_INTERVAL_MS) {
                         lastDbSyncMs = step.timestampMs
                         flushPointsAndSnapshot()
+                    }
+                }
+            }
+            if (gpsLocationSource.hasLocationPermission()) {
+                networkJob = lifecycleScope.launch(Dispatchers.Default) {
+                    gpsLocationSource.networkTriangulationUpdates().collect { fix ->
+                        accumulator.setLocationProviderName("PDR + Red")
+                        val output = accumulator.onNetworkTriangulationFix(fix) ?: return@collect
+                        val enriched = withChallengeEvaluation(output.telemetry, fix.timestampMs, speakCue = true)
+                        controller.updateTelemetry(enriched)
+                        synchronized(bufferLock) {
+                            pendingPointsBuffer.add(output.trackPoint)
+                        }
+                        output.newSplit?.let { split ->
+                            launch(Dispatchers.IO) { walkRepository.insertKmSplit(split) }
+                            coachingEngine.buildKmSplitCue(mode, split, fix.timestampMs, ttsEnabled)?.let { cue ->
+                                controller.postCueMessage(cue.message)
+                                speakCoachingCue(cue.message, fix.timestampMs, bypassGap = true)
+                            }
+                        }
+                        if (fix.timestampMs - lastDbSyncMs >= DB_FLUSH_INTERVAL_MS) {
+                            lastDbSyncMs = fix.timestampMs
+                            flushPointsAndSnapshot()
+                        }
                     }
                 }
             }
@@ -283,22 +324,24 @@ class WalkTrackingService : LifecycleService() {
                         launch(Dispatchers.IO) { walkRepository.insertKmSplit(split) }
                         coachingEngine.buildKmSplitCue(mode, split, fix.timestampMs, ttsEnabled)?.let { cue ->
                             controller.postCueMessage(cue.message)
-                            offlineTtsCoach.speak(cue.message)
+                            speakCoachingCue(cue.message, fix.timestampMs, bypassGap = true)
                         }
                     }
 
-                    coachingEngine.evaluateSample(
-                        mode = mode,
-                        cadenceSpm = output.telemetry.currentCadenceSpm,
-                        timestampMs = fix.timestampMs,
-                        ttsEnabled = ttsEnabled,
-                        heartRateBpm = output.telemetry.currentHeartRateBpm,
-                        maxHrBpm = maxHrBpm,
-                        fatigue7d = currentFatigueSnapshot.toDouble(),
-                        kmAccumulated = output.telemetry.totalDistanceM / 1000.0
-                    )?.let { cue ->
-                        controller.postCueMessage(cue.message)
-                        offlineTtsCoach.speak(cue.message)
+                    if (activeChallenge == null) {
+                        coachingEngine.evaluateSample(
+                            mode = mode,
+                            cadenceSpm = output.telemetry.currentCadenceSpm,
+                            timestampMs = fix.timestampMs,
+                            ttsEnabled = ttsEnabled,
+                            heartRateBpm = output.telemetry.currentHeartRateBpm,
+                            maxHrBpm = maxHrBpm,
+                            fatigue7d = currentFatigueSnapshot.toDouble(),
+                            kmAccumulated = output.telemetry.totalDistanceM / 1000.0
+                        )?.let { cue ->
+                            controller.postCueMessage(cue.message)
+                            speakCoachingCue(cue.message, fix.timestampMs)
+                        }
                     }
 
                     if (fix.timestampMs - lastDbSyncMs >= DB_FLUSH_INTERVAL_MS) {
@@ -371,12 +414,26 @@ class WalkTrackingService : LifecycleService() {
         )
         evaluation.cue?.let { cue ->
             controller.postCueMessage(cue.message)
-            offlineTtsCoach.speak(cue.message)
+            speakCoachingCue(cue.message, timestampMs)
         }
         return telemetry.copy(
             activeChallenge = challenge,
             challengeProgress = evaluation.progress
         )
+    }
+
+    private fun speakCoachingCue(
+        message: String,
+        timestampMs: Long,
+        bypassGap: Boolean = false,
+        flush: Boolean = false
+    ) {
+        if (!ttsEnabled) return
+        if (!bypassGap && lastSpokenCueTimestampMs > 0L && (timestampMs - lastSpokenCueTimestampMs) < MIN_SPEECH_GAP_MS) {
+            return
+        }
+        lastSpokenCueTimestampMs = timestampMs
+        offlineTtsCoach.speak(message, flush = flush)
     }
 
     private fun pauseSession() {
@@ -415,6 +472,7 @@ class WalkTrackingService : LifecycleService() {
         }
         gpsJob?.cancel()
         imuJob?.cancel()
+        networkJob?.cancel()
         stepJob?.cancel()
         baroJob?.cancel()
         hrJob?.cancel()
@@ -508,7 +566,7 @@ class WalkTrackingService : LifecycleService() {
             ) == PackageManager.PERMISSION_GRANTED
 
             var serviceType = 0
-            if (source == TrackingSource.GPS && hasLocPerm) {
+            if (hasLocPerm) {
                 serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && hasHealthPerm) {
@@ -603,6 +661,7 @@ class WalkTrackingService : LifecycleService() {
         private const val CHANNEL_ID = "caminata_tracking_channel"
         private const val NOTIFICATION_ID = 1001
         private const val DB_FLUSH_INTERVAL_MS = 10_000L
+        private const val MIN_SPEECH_GAP_MS = 20_000L
 
         const val ACTION_START = "com.caminata.action.START"
         const val ACTION_PAUSE = "com.caminata.action.PAUSE"

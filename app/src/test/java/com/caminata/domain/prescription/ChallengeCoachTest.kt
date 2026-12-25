@@ -3,6 +3,7 @@ package com.caminata.domain.prescription
 import com.caminata.domain.model.ChallengeStatus
 import com.caminata.domain.model.WalkChallenge
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -42,11 +43,11 @@ class ChallengeCoachTest {
     }
 
     @Test
-    fun behindPaceEmitsActionableCueAndRespectsCooldown() {
+    fun behindPaceEmitsActionableKmhCueAndRespectsCooldown() {
         val coach = ChallengeCoach(warmupMs = 45_000L, cooldownMs = 90_000L)
-        val challenge = WalkChallenge(targetDistanceKm = 5.0f, targetDurationMin = 50) // 10:00 /km
+        val challenge = WalkChallenge(targetDistanceKm = 5.0f, targetDurationMin = 50) // 6.0 km/h
 
-        // After 10 min (600 s), user only covered 700 m at 1.15 m/s -> clearly behind
+        // After 10 min (600 s), user only covered 700 m at 1.15 m/s -> 180 s behind schedule
         val ev1 = coach.evaluate(
             challenge = challenge,
             distanceM = 700f,
@@ -59,10 +60,9 @@ class ChallengeCoachTest {
         assertEquals(ChallengeStatus.BEHIND, ev1.progress.status)
         assertNotNull("Expected behind-pace cue", ev1.cue)
         assertEquals("challenge_behind", ev1.cue?.reason)
-        assertTrue(
-            "Cue should explain required pace and cadence bump: ${ev1.cue?.message}",
-            ev1.cue!!.message.contains("/km") || ev1.cue!!.message.contains("por km")
-        )
+        val msg = ev1.cue!!.message
+        assertTrue("Cue should state speed in kilómetros por hora: $msg", msg.contains("kilómetros por hora"))
+        assertFalse("Cue should not contain clock-style colon pace: $msg", msg.contains(":"))
 
         // 30 s later -> suppressed by 90 s cooldown
         val evCooldown = coach.evaluate(
@@ -90,11 +90,31 @@ class ChallengeCoachTest {
     }
 
     @Test
+    fun slowStartNeverProducesMultiHourDelay() {
+        val coach = ChallengeCoach(warmupMs = 45_000L, cooldownMs = 90_000L)
+        val challenge = WalkChallenge(targetDistanceKm = 10.0f, targetDurationMin = 90)
+
+        // Slow GPS start: 60 s elapsed, 18 m covered at 0.30 m/s
+        val ev = coach.evaluate(
+            challenge = challenge,
+            distanceM = 18f,
+            elapsedSec = 60,
+            currentSpeedMps = 0.30f,
+            currentCadenceSpm = 60,
+            timestampMs = 60_000L,
+            ttsEnabled = true
+        )
+        assertTrue("Delay should reflect actual lag (~50 s), got ${ev.progress.delaySec}", ev.progress.delaySec in 0..120)
+        assertNull("Should not speak before minimum distance/time threshold", ev.cue)
+        assertNull("Projected finish should stay suppressed on tiny initial distance", ev.progress.projectedFinishSec)
+    }
+
+    @Test
     fun flagsUnrealisticPaceAndCelebratesCompletionOnce() {
         val coach = ChallengeCoach(warmupMs = 45_000L, cooldownMs = 90_000L)
         val challenge = WalkChallenge(targetDistanceKm = 5.0f, targetDurationMin = 30)
 
-        // 25 min elapsed, only 1 km done -> 4 km in 5 min (1:15 /km) -> UNREALISTIC
+        // 25 min elapsed, only 1 km done -> 4 km in 5 min (48 -> clamped 25 km/h) -> UNREALISTIC
         val evHard = coach.evaluate(
             challenge = challenge,
             distanceM = 1000f,
@@ -106,6 +126,7 @@ class ChallengeCoachTest {
         )
         assertEquals(ChallengeStatus.UNREALISTIC, evHard.progress.status)
         assertEquals("challenge_unrealistic", evHard.cue?.reason)
+        assertTrue(evHard.cue!!.message.contains("kilómetros por hora"))
 
         // Completed once
         val done1 = coach.evaluate(

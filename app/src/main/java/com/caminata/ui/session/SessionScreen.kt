@@ -28,10 +28,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -100,6 +102,7 @@ fun SessionScreen(
     }
 
     var followUser by remember { mutableStateOf(true) }
+    var showPdrRadar by remember { mutableStateOf(false) }
     var recenterTrigger by remember { mutableIntStateOf(0) }
     var showGpsDetails by remember { mutableStateOf(false) }
     var pendingStartAfterPermission by remember { mutableStateOf(false) }
@@ -222,13 +225,15 @@ fun SessionScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // MapLibre area (GPS) or Relative 2D metric canvas (PDR without GPS)
+        // MapLibre area (GPS and anchored/network PDR) or Relative 2D radar canvas when toggled
+        val showMapInCurrentMode = telemetry.trackingSource == TrackingSource.GPS ||
+            (!showPdrRadar && (displayLatLon != null || telemetry.status == SessionStatus.IDLE || telemetry.status == SessionStatus.FINISHED))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            if (telemetry.trackingSource == TrackingSource.PDR) {
+            if (!showMapInCurrentMode) {
                 RelativePdrCanvas(
                     points = telemetry.relativePath,
                     headingDeg = telemetry.currentHeadingDeg ?: 0f,
@@ -249,7 +254,7 @@ fun SessionScreen(
                 )
             }
 
-            // Status badges overlay (only show GPS badge & recenter/map hint in GPS mode)
+            // Status badges overlay
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -259,7 +264,14 @@ fun SessionScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val (dotColor, statusText) = if (telemetry.trackingSource == TrackingSource.PDR) {
-                        MaterialTheme.colorScheme.primary to "PDR · IMU 50 Hz"
+                        val badgeLabel = when {
+                            telemetry.status == SessionStatus.TRACKING || telemetry.status == SessionStatus.PAUSED ->
+                                "Sin GPS · ${telemetry.locationProviderName}"
+                            displayLatLon != null -> "Sin GPS · PDR + Red"
+                            else -> "Sin GPS · PDR (IMU)"
+                        }
+                        val color = if (displayLatLon != null) Color(0xFF2E7D32) else Color(0xFFEF6C00)
+                        color to badgeLabel
                     } else if (!state.hasLocationPermission) {
                         Color(0xFFD32F2F) to "Activar permiso GPS"
                     } else if (!state.isSystemLocationEnabled) {
@@ -274,13 +286,13 @@ fun SessionScreen(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                         tonalElevation = 2.dp,
-                        modifier = Modifier.clickable(enabled = telemetry.trackingSource == TrackingSource.GPS) {
+                        modifier = Modifier.clickable(enabled = telemetry.trackingSource == TrackingSource.GPS || displayLatLon != null) {
                             when {
-                                !state.hasLocationPermission -> {
+                                telemetry.trackingSource == TrackingSource.GPS && !state.hasLocationPermission -> {
                                     pendingStartAfterPermission = false
                                     permissionLauncher.launch(requiredPermissions)
                                 }
-                                !state.isSystemLocationEnabled -> openLocationSettings()
+                                telemetry.trackingSource == TrackingSource.GPS && !state.isSystemLocationEnabled -> openLocationSettings()
                                 else -> showGpsDetails = !showGpsDetails
                             }
                         }
@@ -303,7 +315,7 @@ fun SessionScreen(
                         }
                     }
 
-                    if (telemetry.trackingSource == TrackingSource.GPS && showGpsDetails && displayLatLon != null) {
+                    if (showGpsDetails && displayLatLon != null) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
@@ -315,7 +327,9 @@ fun SessionScreen(
                                 displayLatLon.lat,
                                 displayLatLon.lon
                             )
-                            val fixInfo = if (telemetry.status == SessionStatus.IDLE || telemetry.status == SessionStatus.FINISHED) {
+                            val fixInfo = if (telemetry.trackingSource == TrackingSource.PDR) {
+                                " · pasos ${telemetry.stepCount}"
+                            } else if (telemetry.status == SessionStatus.IDLE || telemetry.status == SessionStatus.FINISHED) {
                                 " · ${state.previewFixCount} fixes"
                             } else {
                                 " · ${telemetry.pathCoordinates.size} pts"
@@ -330,6 +344,17 @@ fun SessionScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (telemetry.trackingSource == TrackingSource.PDR) {
+                        FilledTonalIconButton(
+                            onClick = { showPdrRadar = !showPdrRadar },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (showPdrRadar) Icons.Default.Map else Icons.Default.TrackChanges,
+                                contentDescription = if (showPdrRadar) "Ver mapa" else "Ver radar 2D"
+                            )
+                        }
+                    }
                     FilledTonalIconButton(
                         onClick = { viewModel.toggleTts() },
                         modifier = Modifier.size(40.dp)
@@ -343,7 +368,7 @@ fun SessionScreen(
                             contentDescription = "Avisos de voz TTS"
                         )
                     }
-                    if (telemetry.trackingSource == TrackingSource.GPS) {
+                    if (showMapInCurrentMode) {
                         FilledTonalIconButton(
                             onClick = {
                                 if (!state.hasLocationPermission) {
@@ -370,7 +395,7 @@ fun SessionScreen(
                 }
             }
 
-            if (telemetry.trackingSource == TrackingSource.GPS && !state.hasPmTilesMap) {
+            if (showMapInCurrentMode && !state.hasPmTilesMap) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -737,6 +762,11 @@ private fun ChallengeConfigPanel(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
+            Text(
+                text = "Con reto activo, los avisos de voz priorizan el ritmo del reto.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+            )
         }
     }
 }
@@ -783,9 +813,12 @@ private fun ActiveChallengeCard(progress: ChallengeProgress) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 val proj = progress.projectedFinishSec?.let { TelemetryFormatter.formatDuration(it) } ?: "--:--"
-                val req = TelemetryFormatter.formatPace(progress.requiredPaceSecPerKm)
+                val reqKmh = progress.requiredPaceSecPerKm
+                    ?.takeIf { it > 0f }
+                    ?.let { String.format(Locale("es", "ES"), "%.1f km/h", (3600f / it).coerceIn(0.5f, 25f)) }
+                    ?: "--"
                 Text("Proyección: $proj", style = MaterialTheme.typography.labelMedium)
-                Text("Necesitas: $req /km", style = MaterialTheme.typography.labelMedium)
+                Text("Necesitas: $reqKmh", style = MaterialTheme.typography.labelMedium)
             }
             Text(
                 text = progress.actionAdvice,
