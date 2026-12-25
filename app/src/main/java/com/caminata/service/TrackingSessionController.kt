@@ -1,6 +1,7 @@
 package com.caminata.service
 
 import com.caminata.domain.model.LiveTelemetry
+import com.caminata.domain.model.LocationFix
 import com.caminata.domain.model.SessionStatus
 import com.caminata.domain.model.TrackingSource
 import com.caminata.domain.model.WalkChallenge
@@ -20,6 +21,9 @@ class TrackingSessionController @Inject constructor() {
     private val _telemetry = MutableStateFlow(LiveTelemetry())
     val telemetry: StateFlow<LiveTelemetry> = _telemetry.asStateFlow()
 
+    private val _previewFix = MutableStateFlow<LocationFix?>(null)
+    val previewFix: StateFlow<LocationFix?> = _previewFix.asStateFlow()
+
     private val _pendingFeedbackSessionId = MutableStateFlow<String?>(null)
     val pendingFeedbackSessionId: StateFlow<String?> = _pendingFeedbackSessionId.asStateFlow()
 
@@ -28,6 +32,10 @@ class TrackingSessionController @Inject constructor() {
 
     fun updateTelemetry(value: LiveTelemetry) {
         _telemetry.value = value
+    }
+
+    fun updatePreviewFix(fix: LocationFix?) {
+        _previewFix.value = fix
     }
 
     fun updateModeWhileIdle(mode: WalkMode) {

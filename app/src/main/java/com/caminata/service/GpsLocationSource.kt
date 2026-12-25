@@ -1,12 +1,16 @@
 package com.caminata.service
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.caminata.domain.model.LocationFix
 import com.caminata.domain.model.WalkMode
 import com.google.android.gms.common.ConnectionResult
@@ -19,14 +23,17 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Primary GPS source using FusedLocationProviderClient (Play Services) with automatic
- * fallback to AOSP LocationManager.GPS_PROVIDER if Play Services is unavailable or fails.
+ * Primary GPS source using FusedLocationProviderClient (Play Services) with immediate last-known
+ * seeding and an automatic dual-provider watchdog fallback to AOSP LocationManager if Play Services
+ * is unavailable, fails to register, or stalls without emitting a fix.
  */
 @Singleton
 class GpsLocationSource @Inject constructor(
@@ -45,50 +52,143 @@ class GpsLocationSource @Inject constructor(
         return status == ConnectionResult.SUCCESS
     }
 
+    fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    fun isSystemLocationEnabled(): Boolean {
+        val lm = locationManager ?: return false
+        return runCatching { LocationManagerCompat.isLocationEnabled(lm) }.getOrDefault(false)
+    }
+
+    fun locationUpdates(mode: WalkMode): Flow<LocationFix> = streamLocationUpdates(
+        intervalMs = mode.gpsIntervalMs,
+        minIntervalMs = mode.minUpdateIntervalMs,
+        minDistanceM = 1f,
+        watchdogDelayMs = 6_000L,
+        maxLastKnownAgeMs = 60_000L
+    )
+
+    fun previewLocationUpdates(): Flow<LocationFix> = streamLocationUpdates(
+        intervalMs = 3_000L,
+        minIntervalMs = 1_500L,
+        minDistanceM = 0f,
+        watchdogDelayMs = 5_000L,
+        maxLastKnownAgeMs = 600_000L
+    )
+
     @SuppressLint("MissingPermission")
-    fun locationUpdates(mode: WalkMode): Flow<LocationFix> = callbackFlow {
-        var fallbackListener: LocationListener? = null
+    private fun streamLocationUpdates(
+        intervalMs: Long,
+        minIntervalMs: Long,
+        minDistanceM: Float,
+        watchdogDelayMs: Long,
+        maxLastKnownAgeMs: Long
+    ): Flow<LocationFix> = callbackFlow {
+        val fallbackListeners = mutableListOf<LocationListener>()
         var fusedCallback: LocationCallback? = null
+        var receivedLiveFusedFix = false
+        var fallbackStarted = false
 
-        fun startFallbackGps() {
-            val lm = locationManager ?: return
-            if (fallbackListener != null) return
-            val listener = object : LocationListener {
-                override fun onLocationChanged(location: Location) {
-                    trySend(location.toFix(providerOverride = "gnss_fallback"))
+        fun isFresh(loc: Location): Boolean {
+            val now = System.currentTimeMillis()
+            val age = if (loc.time > 0L) now - loc.time else 0L
+            return age in -10_000L..maxLastKnownAgeMs
+        }
+
+        fun emitLastKnownSeed() {
+            val lm = locationManager
+            if (isPlayServicesAvailable()) {
+                runCatching {
+                    fusedClient.lastLocation.addOnSuccessListener { loc ->
+                        if (loc != null && isFresh(loc)) {
+                            trySend(loc.toFix(providerOverride = "fused"))
+                        }
+                    }
                 }
+            }
+            if (lm != null) {
+                val gpsLast = runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
+                val netLast = runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
+                val best = listOfNotNull(gpsLast, netLast)
+                    .filter { isFresh(it) }
+                    .maxByOrNull { it.time }
+                if (best != null) {
+                    val label = if (best.provider == LocationManager.GPS_PROVIDER) "gnss_fallback" else "network_fallback"
+                    trySend(best.toFix(providerOverride = label))
+                }
+            }
+        }
 
-                @Deprecated("Deprecated in Java")
-                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-                override fun onProviderEnabled(provider: String) = Unit
-                override fun onProviderDisabled(provider: String) = Unit
+        fun startFallbackProviders() {
+            val lm = locationManager ?: return
+            if (fallbackStarted) return
+            fallbackStarted = true
+
+            val providers = buildList {
+                if (runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+                    add(LocationManager.GPS_PROVIDER to "gnss_fallback")
+                }
+                if (runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
+                    add(LocationManager.NETWORK_PROVIDER to "network_fallback")
+                }
             }
-            fallbackListener = listener
-            val provider = when {
-                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-                else -> return
+            providers.forEach { (provider, label) ->
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        trySend(location.toFix(providerOverride = label))
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+                    override fun onProviderEnabled(provider: String) = Unit
+                    override fun onProviderDisabled(provider: String) = Unit
+                }
+                runCatching {
+                    lm.requestLocationUpdates(
+                        provider,
+                        minIntervalMs,
+                        minDistanceM,
+                        listener,
+                        Looper.getMainLooper()
+                    )
+                    fallbackListeners.add(listener)
+                }
             }
-            runCatching {
-                lm.requestLocationUpdates(
-                    provider,
-                    mode.minUpdateIntervalMs,
-                    1f,
-                    listener,
-                    Looper.getMainLooper()
-                )
+        }
+
+        if (!hasLocationPermission()) {
+            close()
+            return@callbackFlow
+        }
+
+        emitLastKnownSeed()
+
+        val watchdogJob = launch {
+            delay(watchdogDelayMs)
+            if (!receivedLiveFusedFix) {
+                startFallbackProviders()
             }
         }
 
         if (isPlayServicesAvailable()) {
-            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, mode.gpsIntervalMs)
-                .setMinUpdateIntervalMillis(mode.minUpdateIntervalMs)
+            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs)
+                .setMinUpdateIntervalMillis(minIntervalMs)
                 .setWaitForAccurateLocation(false)
                 .build()
 
             val callback = object : LocationCallback() {
                 override fun onLocationResult(result: LocationResult) {
                     val last = result.lastLocation ?: return
+                    receivedLiveFusedFix = true
                     trySend(last.toFix(providerOverride = "fused"))
                 }
             }
@@ -97,18 +197,21 @@ class GpsLocationSource @Inject constructor(
             runCatching {
                 fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
                     .addOnFailureListener {
-                        startFallbackGps()
+                        startFallbackProviders()
                     }
             }.onFailure {
-                startFallbackGps()
+                startFallbackProviders()
             }
         } else {
-            startFallbackGps()
+            startFallbackProviders()
         }
 
         awaitClose {
+            watchdogJob.cancel()
             fusedCallback?.let { runCatching { fusedClient.removeLocationUpdates(it) } }
-            fallbackListener?.let { runCatching { locationManager?.removeUpdates(it) } }
+            fallbackListeners.forEach { listener ->
+                runCatching { locationManager?.removeUpdates(listener) }
+            }
         }
     }
 

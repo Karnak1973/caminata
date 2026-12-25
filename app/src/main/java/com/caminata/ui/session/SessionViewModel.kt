@@ -9,17 +9,21 @@ import com.caminata.data.map.OfflineMapConfigProvider
 import com.caminata.domain.ml.FatigueCurveAnalyzer
 import com.caminata.domain.ml.PostSessionMlCoordinator
 import com.caminata.domain.model.LiveTelemetry
+import com.caminata.domain.model.LocationFix
 import com.caminata.domain.model.PaceProgressionPlan
+import com.caminata.domain.model.SessionStatus
 import com.caminata.domain.model.ThemeMode
 import com.caminata.domain.model.TrackingSource
 import com.caminata.domain.model.WalkChallenge
 import com.caminata.domain.model.WalkMode
 import com.caminata.domain.repository.WalkRepository
+import com.caminata.service.GpsLocationSource
 import com.caminata.service.TrackingSessionController
 import com.caminata.service.WalkTrackingService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,12 +36,24 @@ data class SessionUiState(
     val telemetry: LiveTelemetry = LiveTelemetry(),
     val pmtilesFilePath: String? = null,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val preferencesLoaded: Boolean = false,
     val mapStyleJson: String = "",
     val fallbackStyleJson: String = "",
     val hasPmTilesMap: Boolean = false,
+    val hasLocationPermission: Boolean = false,
+    val isSystemLocationEnabled: Boolean = true,
+    val previewFix: LocationFix? = null,
+    val previewFixCount: Int = 0,
     val lastCueMessage: String? = null,
     val pendingFeedbackSessionId: String? = null,
     val pacePlan: PaceProgressionPlan? = null
+)
+
+private data class LocationPreviewSnapshot(
+    val hasPermission: Boolean = false,
+    val isLocationEnabled: Boolean = true,
+    val previewFix: LocationFix? = null,
+    val fixCount: Int = 0
 )
 
 @HiltViewModel
@@ -47,27 +63,47 @@ class SessionViewModel @Inject constructor(
     private val preferences: CaminataPreferences,
     private val offlineMapConfigProvider: OfflineMapConfigProvider,
     private val walkRepository: WalkRepository,
-    private val postSessionMlCoordinator: PostSessionMlCoordinator
+    private val postSessionMlCoordinator: PostSessionMlCoordinator,
+    private val gpsLocationSource: GpsLocationSource
 ) : ViewModel() {
 
     private val fallbackJson: String = offlineMapConfigProvider.loadFallbackStyleJson()
     private val pacePlanState = MutableStateFlow<PaceProgressionPlan?>(null)
     private val fatigueAnalyzer = FatigueCurveAnalyzer()
+    private val hasLocationPermission = MutableStateFlow(gpsLocationSource.hasLocationPermission())
+    private val isSystemLocationEnabled = MutableStateFlow(gpsLocationSource.isSystemLocationEnabled())
+    private val previewFixCount = MutableStateFlow(0)
+    private var previewJob: Job? = null
+    private var previewScreenActive = false
+
+    private val locationSnapshotFlow = combine(
+        hasLocationPermission,
+        isSystemLocationEnabled,
+        controller.previewFix,
+        previewFixCount
+    ) { hasPerm, locEnabled, fix, count ->
+        LocationPreviewSnapshot(hasPerm, locEnabled, fix, count)
+    }
 
     val uiState: StateFlow<SessionUiState> = combine(
-        controller.telemetry,
-        preferences.preferencesFlow,
-        controller.lastCueMessage,
-        controller.pendingFeedbackSessionId,
-        pacePlanState
-    ) { telemetry, prefs, cue, pendingFeedbackId, pacePlan ->
+        combine(controller.telemetry, preferences.preferencesFlow) { t, p -> t to p },
+        combine(controller.lastCueMessage, controller.pendingFeedbackSessionId, pacePlanState) { c, fb, plan ->
+            Triple(c, fb, plan)
+        },
+        locationSnapshotFlow
+    ) { (telemetry, prefs), (cue, pendingFeedbackId, pacePlan), loc ->
         SessionUiState(
             telemetry = telemetry.copy(ttsEnabled = prefs.ttsEnabled),
             pmtilesFilePath = prefs.pmtilesFilePath,
             themeMode = prefs.themeMode,
+            preferencesLoaded = true,
             mapStyleJson = offlineMapConfigProvider.buildStyleJson(prefs.pmtilesFilePath, prefs.themeMode == ThemeMode.DARK),
             fallbackStyleJson = offlineMapConfigProvider.loadFallbackStyleJson(prefs.themeMode == ThemeMode.DARK),
             hasPmTilesMap = !prefs.pmtilesFilePath.isNullOrBlank(),
+            hasLocationPermission = loc.hasPermission,
+            isSystemLocationEnabled = loc.isLocationEnabled,
+            previewFix = loc.previewFix,
+            previewFixCount = loc.fixCount,
             lastCueMessage = cue,
             pendingFeedbackSessionId = pendingFeedbackId,
             pacePlan = pacePlan
@@ -77,7 +113,9 @@ class SessionViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = SessionUiState(
             mapStyleJson = fallbackJson,
-            fallbackStyleJson = fallbackJson
+            fallbackStyleJson = fallbackJson,
+            hasLocationPermission = gpsLocationSource.hasLocationPermission(),
+            isSystemLocationEnabled = gpsLocationSource.isSystemLocationEnabled()
         )
     )
 
@@ -88,8 +126,47 @@ class SessionViewModel @Inject constructor(
                 controller.updateTtsEnabled(prefs.ttsEnabled)
             }
         }
+        viewModelScope.launch {
+            controller.telemetry.collect {
+                syncPreviewCollector()
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             pacePlanState.value = fatigueAnalyzer.analyze(walkRepository.getRecentSplits(limit = 80))
+        }
+    }
+
+    fun refreshLocationStatus() {
+        hasLocationPermission.value = gpsLocationSource.hasLocationPermission()
+        isSystemLocationEnabled.value = gpsLocationSource.isSystemLocationEnabled()
+        syncPreviewCollector()
+    }
+
+    fun setPreviewActive(active: Boolean) {
+        previewScreenActive = active
+        syncPreviewCollector()
+    }
+
+    private fun syncPreviewCollector() {
+        val telemetry = controller.telemetry.value
+        val isIdle = telemetry.status == SessionStatus.IDLE || telemetry.status == SessionStatus.FINISHED
+        val shouldCollect = previewScreenActive &&
+            isIdle &&
+            telemetry.trackingSource == TrackingSource.GPS &&
+            hasLocationPermission.value &&
+            isSystemLocationEnabled.value
+
+        if (shouldCollect) {
+            if (previewJob?.isActive == true) return
+            previewJob = viewModelScope.launch {
+                gpsLocationSource.previewLocationUpdates().collect { fix ->
+                    controller.updatePreviewFix(fix)
+                    previewFixCount.value += 1
+                }
+            }
+        } else {
+            previewJob?.cancel()
+            previewJob = null
         }
     }
 
@@ -106,6 +183,7 @@ class SessionViewModel @Inject constructor(
 
     fun selectTrackingSource(source: TrackingSource) {
         controller.updateTrackingSourceWhileIdle(source)
+        syncPreviewCollector()
     }
 
     fun setChallenge(challenge: WalkChallenge?) {
@@ -122,6 +200,8 @@ class SessionViewModel @Inject constructor(
     }
 
     fun startTracking() {
+        previewJob?.cancel()
+        previewJob = null
         val telemetry = uiState.value.telemetry
         val intent = WalkTrackingService.startIntent(
             context = context,
@@ -130,6 +210,11 @@ class SessionViewModel @Inject constructor(
             challenge = telemetry.activeChallenge
         )
         ContextCompat.startForegroundService(context, intent)
+    }
+
+    override fun onCleared() {
+        previewJob?.cancel()
+        super.onCleared()
     }
 
     fun pauseTracking() {

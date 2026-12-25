@@ -68,12 +68,15 @@ class ExploreViewModel @Inject constructor(
     val uiState: StateFlow<ExploreUiState> = combine(
         preferences.preferencesFlow,
         sessionController.telemetry,
+        sessionController.previewFix,
         combine(nearbyCheckEnabled, targetDistanceKm, nearbyPois) { chk, dist, pois -> Triple(chk, dist, pois) },
         combine(plannedRoute, isRefreshing, statusMessage, demCount) { route, loading, msg, dem ->
             listOf(route, loading, msg, dem)
         }
-    ) { prefs, telemetry, (chk, dist, pois), extras ->
-        val origin = telemetry.currentLatLon ?: LatLon(40.4168, -3.7038)
+    ) { prefs, telemetry, previewFix, (chk, dist, pois), extras ->
+        val origin = telemetry.currentLatLon
+            ?: previewFix?.let { LatLon(it.lat, it.lon) }
+            ?: LatLon(40.4168, -3.7038)
         @Suppress("UNCHECKED_CAST")
         ExploreUiState(
             pmtilesFilePath = prefs.pmtilesFilePath,

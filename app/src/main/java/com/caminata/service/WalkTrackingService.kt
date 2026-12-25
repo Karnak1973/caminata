@@ -263,6 +263,14 @@ class WalkTrackingService : LifecycleService() {
         } else {
             gpsJob = lifecycleScope.launch(Dispatchers.Default) {
                 gpsLocationSource.locationUpdates(mode).collect { fix ->
+                    accumulator.setLocationProviderName(
+                        when (fix.provider) {
+                            "fused" -> "Fused"
+                            "gnss_fallback" -> "GNSS"
+                            "network_fallback" -> "Red/GNSS"
+                            else -> fix.provider
+                        }
+                    )
                     val output = accumulator.onLocationFix(fix) ?: return@collect
                     val enriched = withChallengeEvaluation(output.telemetry, fix.timestampMs, speakCue = true)
                     controller.updateTelemetry(enriched)
@@ -489,7 +497,11 @@ class WalkTrackingService : LifecycleService() {
             val hasLocPerm = ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
+            ) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
             val hasHealthPerm = ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.ACTIVITY_RECOGNITION

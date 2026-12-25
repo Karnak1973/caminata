@@ -42,6 +42,8 @@ private const val ROUTE_SOURCE_ID = "caminata-route-source"
 private const val ROUTE_LAYER_ID = "caminata-route-layer"
 private const val POSITION_SOURCE_ID = "caminata-pos-source"
 private const val POSITION_LAYER_ID = "caminata-pos-layer"
+private val DEFAULT_FALLBACK_CENTER = LatLng(40.4168, -3.7038)
+private const val DEFAULT_FALLBACK_ZOOM = 5.5
 
 @Composable
 fun MapLibreTrackView(
@@ -50,7 +52,9 @@ fun MapLibreTrackView(
     pathCoordinates: List<LatLon>,
     currentLatLon: LatLon?,
     followUser: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    recenterTrigger: Int = 0,
+    onUserPan: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -87,11 +91,23 @@ fun MapLibreTrackView(
 
     LaunchedEffect(mapRef, styleJson) {
         val map = mapRef ?: return@LaunchedEffect
-        if (loadedStyleJson == styleJson) return@LaunchedEffect
+        if (styleJson.isBlank() || loadedStyleJson == styleJson) return@LaunchedEffect
         loadedStyleJson = styleJson
         applyStyleSafely(map, styleJson, fallbackStyleJson) { style ->
             updateTrackOnStyle(style, pathCoordinates, currentLatLon)
         }
+    }
+
+    LaunchedEffect(mapRef, recenterTrigger) {
+        if (recenterTrigger <= 0) return@LaunchedEffect
+        val map = mapRef ?: return@LaunchedEffect
+        val target = currentLatLon ?: return@LaunchedEffect
+        val targetZoom = map.cameraPosition.zoom.coerceAtLeast(16.0)
+        map.animateCamera(
+            CameraUpdateFactory.newLatLngZoom(LatLng(target.lat, target.lon), targetZoom),
+            450
+        )
+        hasCenteredOnce = true
     }
 
     LaunchedEffect(mapRef, pathCoordinates, currentLatLon, followUser) {
@@ -124,7 +140,8 @@ fun MapLibreTrackView(
             mapView.apply {
                 addOnDidFailLoadingMapListener {
                     val map = mapRef ?: return@addOnDidFailLoadingMapListener
-                    if (loadedStyleJson != fallbackStyleJson) {
+                    val currentStyle = loadedStyleJson ?: return@addOnDidFailLoadingMapListener
+                    if (currentStyle != fallbackStyleJson) {
                         loadedStyleJson = fallbackStyleJson
                         applyStyleSafely(map, fallbackStyleJson, fallbackStyleJson) { style ->
                             updateTrackOnStyle(style, pathCoordinates, currentLatLon)
@@ -137,7 +154,25 @@ fun MapLibreTrackView(
                     map.uiSettings.isCompassEnabled = true
                     map.uiSettings.isAttributionEnabled = false
                     map.uiSettings.isLogoEnabled = false
-                    if (loadedStyleJson == null) {
+                    map.addOnCameraMoveStartedListener { reason ->
+                        if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                            onUserPan()
+                        }
+                    }
+                    if (!hasCenteredOnce) {
+                        val initial = currentLatLon
+                        if (initial != null) {
+                            map.moveCamera(
+                                CameraUpdateFactory.newLatLngZoom(LatLng(initial.lat, initial.lon), 16.0)
+                            )
+                            hasCenteredOnce = true
+                        } else {
+                            map.moveCamera(
+                                CameraUpdateFactory.newLatLngZoom(DEFAULT_FALLBACK_CENTER, DEFAULT_FALLBACK_ZOOM)
+                            )
+                        }
+                    }
+                    if (loadedStyleJson == null && styleJson.isNotBlank()) {
                         loadedStyleJson = styleJson
                         applyStyleSafely(map, styleJson, fallbackStyleJson) { style ->
                             updateTrackOnStyle(style, pathCoordinates, currentLatLon)
@@ -152,12 +187,18 @@ fun MapLibreTrackView(
 
 private fun applyStyleSafely(
     map: MapLibreMap,
-    styleJson: String,
+    styleSpec: String,
     fallbackStyleJson: String,
     onReady: (Style) -> Unit
 ) {
+    if (styleSpec.isBlank()) return
+    val builder = if (styleSpec.trimStart().startsWith("http")) {
+        Style.Builder().fromUri(styleSpec)
+    } else {
+        Style.Builder().fromJson(styleSpec)
+    }
     runCatching {
-        map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
+        map.setStyle(builder) { style ->
             ensureOverlayLayers(style)
             onReady(style)
         }

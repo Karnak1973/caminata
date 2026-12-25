@@ -1,11 +1,14 @@
 package com.caminata.ui.session
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,15 +57,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.caminata.domain.model.ChallengeProgress
 import com.caminata.domain.model.ChallengeStatus
+import com.caminata.domain.model.LatLon
 import com.caminata.domain.model.SessionStatus
 import com.caminata.domain.model.ThemeMode
 import com.caminata.domain.model.TrackingSource
@@ -69,6 +78,7 @@ import com.caminata.domain.model.WalkChallenge
 import com.caminata.domain.model.WalkMode
 import com.caminata.domain.telemetry.TelemetryFormatter
 import com.caminata.ui.common.RelativePdrCanvas
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,16 +88,23 @@ fun SessionScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val telemetry = state.telemetry
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val systemDark = isSystemInDarkTheme()
     val isDark = when (state.themeMode) {
         ThemeMode.SYSTEM -> systemDark
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val (mapStyle, mapFallback) = viewModel.styleForTheme(isDark)
+    val (mapStyle, mapFallback) = remember(state.pmtilesFilePath, isDark) {
+        viewModel.styleForTheme(isDark)
+    }
 
     var followUser by remember { mutableStateOf(true) }
+    var recenterTrigger by remember { mutableIntStateOf(0) }
+    var showGpsDetails by remember { mutableStateOf(false) }
+    var pendingStartAfterPermission by remember { mutableStateOf(false) }
     var permissionMessage by remember { mutableStateOf<String?>(null) }
+    var showLocationSettingsAction by remember { mutableStateOf(false) }
     var challengeDistText by remember {
         mutableStateOf(telemetry.activeChallenge?.targetDistanceKm?.toString() ?: "5")
     }
@@ -111,31 +128,92 @@ fun SessionScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
-        val fineGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+        val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (fineGranted) {
+        viewModel.refreshLocationStatus()
+        if (granted) {
             permissionMessage = null
-            viewModel.startTracking()
+            showLocationSettingsAction = false
+            if (pendingStartAfterPermission) {
+                pendingStartAfterPermission = false
+                viewModel.startTracking()
+            }
         } else {
+            pendingStartAfterPermission = false
             permissionMessage = "Se necesita permiso de ubicación para registrar tu ruta con GPS."
+            showLocationSettingsAction = false
         }
     }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.refreshLocationStatus()
+                    viewModel.setPreviewActive(true)
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    viewModel.setPreviewActive(false)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        viewModel.refreshLocationStatus()
+        viewModel.setPreviewActive(true)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.setPreviewActive(false)
+        }
+    }
+
+    fun openLocationSettings() {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        }
+    }
+
+    fun hasAnyLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     fun requestStart() {
         if (telemetry.trackingSource == TrackingSource.PDR) {
             permissionMessage = null
+            showLocationSettingsAction = false
             viewModel.startTracking()
             return
         }
-        val hasLocation = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasLocation) {
-            permissionMessage = null
-            viewModel.startTracking()
-        } else {
+        viewModel.refreshLocationStatus()
+        if (!hasAnyLocationPermission()) {
+            pendingStartAfterPermission = true
             permissionLauncher.launch(requiredPermissions)
+            return
+        }
+        if (!state.isSystemLocationEnabled) {
+            permissionMessage = "La ubicación del dispositivo está desactivada. Actívala para obtener señal GPS."
+            showLocationSettingsAction = true
+            return
+        }
+        permissionMessage = null
+        showLocationSettingsAction = false
+        viewModel.startTracking()
+    }
+
+    val displayLatLon = telemetry.currentLatLon ?: state.previewFix?.let { LatLon(it.lat, it.lon) }
+    val displayAccuracyM = if (telemetry.status == SessionStatus.TRACKING || telemetry.status == SessionStatus.PAUSED) {
+        telemetry.lastAccuracyM ?: state.previewFix?.accuracyM
+    } else {
+        state.previewFix?.accuracyM ?: telemetry.lastAccuracyM
+    }
+    val displayProvider = if (telemetry.status == SessionStatus.TRACKING || telemetry.status == SessionStatus.PAUSED) {
+        telemetry.locationProviderName
+    } else {
+        when (state.previewFix?.provider) {
+            "fused" -> "GPS OK"
+            "gnss_fallback" -> "GNSS"
+            "network_fallback" -> "Red/GPS"
+            else -> "GPS"
         }
     }
 
@@ -160,39 +238,95 @@ fun SessionScreen(
                 )
             } else {
                 MapLibreTrackView(
-                    styleJson = mapStyle,
+                    styleJson = if (state.preferencesLoaded) mapStyle else "",
                     fallbackStyleJson = mapFallback,
                     pathCoordinates = telemetry.pathCoordinates,
-                    currentLatLon = telemetry.currentLatLon,
+                    currentLatLon = displayLatLon,
                     followUser = followUser,
+                    recenterTrigger = recenterTrigger,
+                    onUserPan = { followUser = false },
                     modifier = Modifier.fillMaxSize()
                 )
             }
 
-            // Status badges overlay (only show GPS badge & recenter/pmtiles hint in GPS mode)
+            // Status badges overlay (only show GPS badge & recenter/map hint in GPS mode)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    tonalElevation = 2.dp
-                ) {
-                    val statusText = if (telemetry.trackingSource == TrackingSource.PDR) {
-                        "PDR · IMU 50 Hz"
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val (dotColor, statusText) = if (telemetry.trackingSource == TrackingSource.PDR) {
+                        MaterialTheme.colorScheme.primary to "PDR · IMU 50 Hz"
+                    } else if (!state.hasLocationPermission) {
+                        Color(0xFFD32F2F) to "Activar permiso GPS"
+                    } else if (!state.isSystemLocationEnabled) {
+                        Color(0xFFD32F2F) to "GPS apagado · Activar"
+                    } else if (displayAccuracyM != null && displayLatLon != null) {
+                        Color(0xFF2E7D32) to "$displayProvider · ±${displayAccuracyM.toInt()} m"
                     } else {
-                        val accText = telemetry.lastAccuracyM?.let { "±${it.toInt()} m" } ?: "Buscando fix"
-                        "${telemetry.locationProviderName} · $accText"
+                        Color(0xFFEF6C00) to "Buscando señal GPS..."
                     }
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.clickable(enabled = telemetry.trackingSource == TrackingSource.GPS) {
+                            when {
+                                !state.hasLocationPermission -> {
+                                    pendingStartAfterPermission = false
+                                    permissionLauncher.launch(requiredPermissions)
+                                }
+                                !state.isSystemLocationEnabled -> openLocationSettings()
+                                else -> showGpsDetails = !showGpsDetails
+                            }
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .background(dotColor, CircleShape)
+                            )
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    if (telemetry.trackingSource == TrackingSource.GPS && showGpsDetails && displayLatLon != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            tonalElevation = 2.dp
+                        ) {
+                            val coordsText = String.format(
+                                Locale.US,
+                                "%.5f, %.5f",
+                                displayLatLon.lat,
+                                displayLatLon.lon
+                            )
+                            val fixInfo = if (telemetry.status == SessionStatus.IDLE || telemetry.status == SessionStatus.FINISHED) {
+                                " · ${state.previewFixCount} fixes"
+                            } else {
+                                " · ${telemetry.pathCoordinates.size} pts"
+                            }
+                            Text(
+                                text = "$coordsText$fixInfo",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -211,7 +345,15 @@ fun SessionScreen(
                     }
                     if (telemetry.trackingSource == TrackingSource.GPS) {
                         FilledTonalIconButton(
-                            onClick = { followUser = !followUser },
+                            onClick = {
+                                if (!state.hasLocationPermission) {
+                                    pendingStartAfterPermission = false
+                                    permissionLauncher.launch(requiredPermissions)
+                                } else {
+                                    followUser = true
+                                    recenterTrigger += 1
+                                }
+                            },
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
@@ -234,12 +376,12 @@ fun SessionScreen(
                         .align(Alignment.BottomStart)
                         .padding(12.dp),
                     shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
                 ) {
                     Text(
-                        text = "Modo base offline · Importa un .pmtiles en Perfil para ver calles",
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        text = "Mapa online (caché) · .pmtiles opcional en Perfil",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -353,12 +495,21 @@ fun SessionScreen(
                             containerColor = MaterialTheme.colorScheme.errorContainer
                         )
                     ) {
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(10.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            if (showLocationSettingsAction) {
+                                TextButton(onClick = { openLocationSettings() }) {
+                                    Text("Abrir ajustes de ubicación")
+                                }
+                            }
+                        }
                     }
                 }
 
