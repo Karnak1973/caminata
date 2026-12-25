@@ -47,3 +47,7 @@ Consulta el diseño técnico completo y el modelo de datos evolutivo en [docs/AR
 # Compilar APK de depuración
 .\gradlew.bat :app:assembleDebug
 ```
+
+## Licencia
+
+Este proyecto se distribuye bajo la licencia **Apache License 2.0**. Consulta el archivo [LICENSE](LICENSE) para más detalles.
