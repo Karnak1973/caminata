@@ -7,6 +7,7 @@ import com.caminata.data.local.preferences.CaminataPreferences
 import com.caminata.data.map.DemAndPoiStorage
 import com.caminata.data.map.OfflineMapConfigProvider
 import com.caminata.data.remote.OverpassApiClient
+import com.caminata.data.remote.PedestrianStreetRouter
 import com.caminata.domain.ml.IncrementalRlsModel
 import com.caminata.domain.model.CachedRoutePoi
 import com.caminata.domain.model.LatLon
@@ -39,6 +40,7 @@ data class ExploreUiState(
     val plannedRoute: PlannedRoute? = null,
     val installedDemTiles: Int = 0,
     val isRefreshingOverpass: Boolean = false,
+    val isGeneratingRoute: Boolean = false,
     val statusMessage: String? = null
 )
 
@@ -50,6 +52,7 @@ class ExploreViewModel @Inject constructor(
     private val preferences: CaminataPreferences,
     private val offlineMapConfigProvider: OfflineMapConfigProvider,
     private val overpassApiClient: OverpassApiClient,
+    private val pedestrianStreetRouter: PedestrianStreetRouter,
     private val demAndPoiStorage: DemAndPoiStorage,
     private val sessionController: TrackingSessionController
 ) : ViewModel() {
@@ -62,6 +65,7 @@ class ExploreViewModel @Inject constructor(
     private val nearbyPois = MutableStateFlow<List<CachedRoutePoi>>(emptyList())
     private val plannedRoute = MutableStateFlow<PlannedRoute?>(null)
     private val isRefreshing = MutableStateFlow(false)
+    private val isGenerating = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val demCount = MutableStateFlow(demAndPoiStorage.installedDemCount())
 
@@ -70,8 +74,8 @@ class ExploreViewModel @Inject constructor(
         sessionController.telemetry,
         sessionController.previewFix,
         combine(nearbyCheckEnabled, targetDistanceKm, nearbyPois) { chk, dist, pois -> Triple(chk, dist, pois) },
-        combine(plannedRoute, isRefreshing, statusMessage, demCount) { route, loading, msg, dem ->
-            listOf(route, loading, msg, dem)
+        combine(plannedRoute, isRefreshing, isGenerating, statusMessage, demCount) { route, loading, generating, msg, dem ->
+            listOf(route, loading, generating, msg, dem)
         }
     ) { prefs, telemetry, previewFix, (chk, dist, pois), extras ->
         val origin = telemetry.currentLatLon
@@ -89,8 +93,9 @@ class ExploreViewModel @Inject constructor(
             nearbyPois = pois,
             plannedRoute = extras[0] as PlannedRoute?,
             isRefreshingOverpass = extras[1] as Boolean,
-            statusMessage = extras[2] as String?,
-            installedDemTiles = extras[3] as Int
+            isGeneratingRoute = extras[2] as Boolean,
+            statusMessage = extras[3] as String?,
+            installedDemTiles = extras[4] as Int
         )
     }.stateIn(
         scope = viewModelScope,
@@ -121,10 +126,11 @@ class ExploreViewModel @Inject constructor(
             val origin = uiState.value.origin
             val local = geoRepository.queryNearbyPois(origin.lat, origin.lon, radiusKm = 4.5)
             nearbyPois.value = local
-            statusMessage.value = if (local.isEmpty()) {
-                "Sin POIs en caché local para esta zona. Puedes consultar Overpass o importar un GeoJSON."
+            if (local.isEmpty()) {
+                statusMessage.value = "Sin POIs locales. Buscando rutas y parques cercanos en OpenStreetMap..."
+                refreshFromOverpass()
             } else {
-                "${local.size} rutas/lugares cercanos leídos del índice espacial local."
+                statusMessage.value = "${local.size} rutas/lugares cercanos leídos del índice espacial local."
             }
         }
     }
@@ -149,31 +155,102 @@ class ExploreViewModel @Inject constructor(
         }
     }
 
-    fun generateCircularRoute() {
+    fun generateCircularRoute(preferredPoi: CachedRoutePoi? = null) {
+        if (isGenerating.value) return
         viewModelScope.launch(Dispatchers.IO) {
-            val origin = uiState.value.origin
-            val speedModel = IncrementalRlsModel(
-                modelKey = IncrementalRlsModel.KEY_SPEED,
-                dim = IncrementalRlsModel.BIOMETRIC_DIM
-            )
-            mlStateRepository.getModelState(IncrementalRlsModel.KEY_SPEED)?.let { speedModel.loadFromState(it) }
-            val fatigue7d = walkRepository.computeFatigue7dSnapshot(System.currentTimeMillis()).toDouble()
-            val pois = if (nearbyPois.value.isNotEmpty()) {
-                nearbyPois.value
-            } else {
-                geoRepository.queryNearbyPois(origin.lat, origin.lon, radiusKm = targetDistanceKm.value.toDouble())
-            }
+            isGenerating.value = true
+            try {
+                statusMessage.value = "Trazando ruta peatonal por calles y senderos..."
+                val origin = uiState.value.origin
+                val targetKm = targetDistanceKm.value.toDouble()
+                val targetM = targetKm * 1000.0
+                val speedModel = IncrementalRlsModel(
+                    modelKey = IncrementalRlsModel.KEY_SPEED,
+                    dim = IncrementalRlsModel.BIOMETRIC_DIM
+                )
+                mlStateRepository.getModelState(IncrementalRlsModel.KEY_SPEED)?.let { speedModel.loadFromState(it) }
+                val fatigue7d = walkRepository.computeFatigue7dSnapshot(System.currentTimeMillis()).toDouble()
 
-            val route = router.generateCircularLoop(
-                origin = origin,
-                targetDistanceKm = targetDistanceKm.value.toDouble(),
-                nearbyPois = pois,
-                elevationProvider = demAndPoiStorage.elevationProvider,
-                speedModel = speedModel,
-                fatigue7d = fatigue7d
-            )
-            plannedRoute.value = route
-            statusMessage.value = "Ruta generada 100% offline evitando avenidas principales."
+                val usePois = nearbyCheckEnabled.value || preferredPoi != null
+                val pois = if (!usePois) {
+                    emptyList()
+                } else if (nearbyPois.value.isNotEmpty()) {
+                    nearbyPois.value
+                } else {
+                    geoRepository.queryNearbyPois(origin.lat, origin.lon, radiusKm = targetKm)
+                }
+
+                val (initialWaypoints, initialPois) = router.buildLoopWaypoints(
+                    origin = origin,
+                    targetDistanceKm = targetKm,
+                    nearbyPois = pois,
+                    radiusScale = 1.0,
+                    preferredPoi = preferredPoi
+                )
+
+                val firstAttempt = pedestrianStreetRouter.routePedestrianLoop(initialWaypoints)
+                if (firstAttempt.isSuccess) {
+                    var bestResult = firstAttempt.getOrThrow()
+                    var bestPois = initialPois
+
+                    // One-shot distance calibration if street detours made the loop >25% off target
+                    if (preferredPoi == null && bestResult.distanceM > 100f) {
+                        val ratio = kotlin.math.abs(bestResult.distanceM - targetM) / targetM
+                        if (ratio > 0.25) {
+                            val scale = (targetM / bestResult.distanceM.toDouble()).coerceIn(0.55, 1.65)
+                            val (retryWaypoints, retryPois) = router.buildLoopWaypoints(
+                                origin = origin,
+                                targetDistanceKm = targetKm,
+                                nearbyPois = pois,
+                                radiusScale = scale,
+                                preferredPoi = null
+                            )
+                            val secondAttempt = pedestrianStreetRouter.routePedestrianLoop(retryWaypoints)
+                            if (secondAttempt.isSuccess) {
+                                val candidate = secondAttempt.getOrThrow()
+                                if (kotlin.math.abs(candidate.distanceM - targetM) < kotlin.math.abs(bestResult.distanceM - targetM)) {
+                                    bestResult = candidate
+                                    bestPois = retryPois
+                                }
+                            }
+                        }
+                    }
+
+                    val label = when {
+                        preferredPoi != null -> "Circular por ${preferredPoi.name}"
+                        bestPois.isNotEmpty() -> "Circular por ${bestPois.first().name}"
+                        else -> "Ruta circular (${String.format("%.1f", targetKm)} km)"
+                    }
+                    plannedRoute.value = router.buildPlannedRouteFromCoordinates(
+                        name = label,
+                        coordinates = bestResult.coordinates,
+                        highlightedPois = bestPois,
+                        isStreetRouted = true,
+                        elevationProvider = demAndPoiStorage.elevationProvider,
+                        speedModel = speedModel,
+                        fatigue7d = fatigue7d
+                    )
+                    statusMessage.value = if (bestResult.fromCache) {
+                        "Ruta trazada por calles y senderos reales (caché local)."
+                    } else {
+                        "Ruta trazada por calles y senderos reales (OpenStreetMap)."
+                    }
+                } else {
+                    val fallbackRoute = router.generateCircularLoop(
+                        origin = origin,
+                        targetDistanceKm = targetKm,
+                        nearbyPois = pois,
+                        elevationProvider = demAndPoiStorage.elevationProvider,
+                        speedModel = speedModel,
+                        fatigue7d = fatigue7d,
+                        preferredPoi = preferredPoi
+                    )
+                    plannedRoute.value = fallbackRoute
+                    statusMessage.value = "Sin conexión: aproximación offline directa (conéctate brevemente para ajustar a calles reales)."
+                }
+            } finally {
+                isGenerating.value = false
+            }
         }
     }
 

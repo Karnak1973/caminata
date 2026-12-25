@@ -2,6 +2,7 @@ package com.caminata.ui.explore
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -131,6 +133,25 @@ fun ExploreScreen(
                             Text("Importar POIs")
                         }
                     }
+                    if (state.nearbyCheckEnabled && state.nearbyPois.isNotEmpty()) {
+                        Text(
+                            text = "Toca un lugar para trazar una circular por calles:",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            state.nearbyPois.take(6).forEach { poi ->
+                                AssistChip(
+                                    onClick = { viewModel.generateCircularRoute(preferredPoi = poi) },
+                                    label = { Text(poi.name, maxLines = 1) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -152,9 +173,10 @@ fun ExploreScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { viewModel.generateCircularRoute() },
+                            enabled = !state.isGeneratingRoute,
                             modifier = Modifier.weight(1.3f)
                         ) {
-                            Text("Generar circular")
+                            Text(if (state.isGeneratingRoute) "Trazando calles..." else "Generar circular")
                         }
                         OutlinedButton(
                             onClick = { demPicker.launch(arrayOf("*/*")) },
@@ -174,6 +196,22 @@ fun ExploreScreen(
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(state.plannedRoute?.name.orEmpty(), style = MaterialTheme.typography.titleMedium)
+                        val isStreet = state.plannedRoute?.isStreetRouted == true
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isStreet) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            } else {
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f)
+                            }
+                        ) {
+                            Text(
+                                text = if (isStreet) "Por calles y senderos OSM" else "Aproximación offline (sin red)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isStreet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                         Text(
                             text = "${TelemetryFormatter.formatDistanceKm(eta.distanceM)} km · Desnivel +${eta.elevationGainM.toInt()} m · Pendiente máx ${eta.maxGradePercent.toInt()}%",
                             style = MaterialTheme.typography.bodyMedium

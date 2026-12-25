@@ -106,5 +106,6 @@ data class PlannedRoute(
     val distanceM: Float,
     val highlightedPois: List<CachedRoutePoi> = emptyList(),
     val etaComparison: MultiModeEtaComparison? = null,
-    val avoidedMainRoads: Boolean = true
+    val avoidedMainRoads: Boolean = true,
+    val isStreetRouted: Boolean = false
 )
