@@ -1,0 +1,27 @@
+{
+  "id": "./",
+  "name": "Caminata",
+  "short_name": "Caminata",
+  "description": "App local-first para caminar con GPS suavizado, rutas peatonales OSM, giro a giro por voz es-ES, Vista AR, GPX y auto-pausa.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#1b5e20",
+  "background_color": "#101611",
+  "icons": [
+    {
+      "src": "../assets/ic_caminata.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "../assets/ic_caminata.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

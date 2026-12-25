@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Caminata · App Web e iOS</title>
+  <meta name="description" content="Caminata PWA instalable en iPhone y navegador: GPS en vivo, rutas peatonales OSM, giro a giro por voz es-ES, Vista AR, GPX y auto-pausa." />
+  <meta name="theme-color" content="#1b5e20" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Caminata" />
+  <link rel="apple-touch-icon" href="../assets/ic_caminata.png" />
+  <link rel="icon" type="image/png" href="../assets/ic_caminata.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="anonymous" />
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- iOS Safari Install Banner -->
+    <div id="installBanner" class="install-banner hidden" role="status">
+      <img src="../assets/ic_caminata.png" alt="Caminata" />
+      <div class="install-banner-text">
+        <strong>Instala Caminata en iPhone:</strong> pulsa <strong>Compartir</strong> y elige <strong>Añadir a pantalla de inicio</strong>.
+      </div>
+      <button id="dismissInstallBtn" class="install-banner-close" type="button" aria-label="Cerrar aviso">×</button>
+    </div>
+
+    <!-- TAB 1: CAMINAR -->
+    <section id="tab-walk" class="tab-panel active" aria-label="Caminar">
+      <div class="map-stage">
+        <div id="walkMap"></div>
+
+        <div class="map-overlay-top">
+          <div class="map-overlay-row">
+            <button id="gpsPill" class="status-pill" type="button" aria-expanded="false">
+              <span id="gpsDot" class="status-dot"></span>
+              <span id="gpsText">Esperando GPS…</span>
+            </button>
+            <div class="top-right-fabs">
+              <button id="themeQuickBtn" class="icon-fab" type="button" aria-label="Cambiar tema">◐</button>
+              <button id="sosBtn" class="icon-fab sos-fab" type="button" aria-label="Seguridad y check-in">SOS</button>
+            </div>
+          </div>
+
+          <div id="gpsDetails" class="gps-details hidden"></div>
+
+          <div id="autoPausePill" class="floating-pill hidden">Auto-pausa · Semáforo</div>
+
+          <div id="turnBanner" class="turn-banner hidden">
+            <div id="turnIcon" class="turn-icon">↑</div>
+            <div class="turn-copy">
+              <div id="turnDist" class="turn-dist">-- m</div>
+              <div id="turnText" class="turn-text">Sigue la ruta</div>
+            </div>
+            <button id="stopGuideBtn" class="turn-close" type="button" aria-label="Cancelar guía">×</button>
+          </div>
+        </div>
+
+        <button id="recenterBtn" class="icon-fab walk-recenter" type="button" aria-label="Centrar en mi ubicación">◎</button>
+      </div>
+
+      <div class="walk-sheet">
+        <div id="guidedReady" class="guided-ready hidden">
+          <div>
+            <strong id="guidedReadyTitle">Ruta guiada lista</strong><br />
+            <span id="guidedReadySub" class="muted"></span>
+          </div>
+          <button id="clearReadyGuideBtn" class="btn btn-secondary btn-sm" type="button">Quitar</button>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-box">
+            <div id="mDistance" class="metric-val">0,00</div>
+            <div class="metric-lbl">km</div>
+          </div>
+          <div class="metric-box">
+            <div id="mTime" class="metric-val">00:00</div>
+            <div class="metric-lbl">tiempo</div>
+          </div>
+          <div class="metric-box">
+            <div id="mSpeed" class="metric-val">0,0</div>
+            <div class="metric-lbl">km/h</div>
+          </div>
+          <div class="metric-box">
+            <div id="mAlt" class="metric-val">--</div>
+            <div class="metric-lbl">m alt.</div>
+          </div>
+        </div>
+
+        <div id="challengeStatus" class="challenge-status hidden"></div>
+
+        <div class="chip-row" role="group" aria-label="Modo de caminata">
+          <button class="chip active" data-mode="fat_burn" type="button">Perder peso</button>
+          <button class="chip" data-mode="speed" type="button">Subir media</button>
+          <button class="chip" data-mode="relax" type="button">Relax</button>
+        </div>
+
+        <div class="controls-row">
+          <button id="startPauseBtn" class="btn btn-primary" type="button">Iniciar caminata</button>
+          <button id="stopSaveBtn" class="btn btn-danger hidden" type="button">Finalizar</button>
+        </div>
+
+        <button id="toggleWalkOptionsBtn" class="walk-options-toggle" type="button" aria-expanded="false">
+          ▾ Reto, voz es-ES y auto-pausa
+        </button>
+
+        <div id="walkOptions" class="walk-options hidden">
+          <div class="inline-fields">
+            <div class="field">
+              <label for="challengeKm">Reto distancia (km)</label>
+              <input id="challengeKm" type="number" min="0" max="100" step="0.5" placeholder="Ej. 5" />
+            </div>
+            <div class="field">
+              <label for="challengeMin">Reto tiempo (min)</label>
+              <input id="challengeMin" type="number" min="0" max="600" step="5" placeholder="Ej. 55" />
+            </div>
+          </div>
+          <label class="switch-row">
+            <span>Auto-pausa en semáforos</span>
+            <input id="autoPauseToggle" type="checkbox" checked />
+          </label>
+          <label class="switch-row">
+            <span>Avisos por voz (es-ES)</span>
+            <input id="voiceToggle" type="checkbox" checked />
+          </label>
+          <div class="field">
+            <label for="voiceSelectWalk">Voz instalada</label>
+            <select id="voiceSelectWalk"></select>
+          </div>
+          <button id="testVoiceWalkBtn" class="btn btn-secondary btn-sm" type="button">Probar voz es-ES</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: EXPLORAR -->
+    <section id="tab-explore" class="tab-panel" aria-label="Explorar rutas">
+      <header class="page-header">
+        <h1>Explorar rutas</h1>
+        <button id="importGpxBtn" class="btn btn-secondary btn-sm" type="button">Importar .gpx</button>
+        <input id="gpxFileInput" type="file" accept=".gpx,application/gpx+xml,text/xml" class="hidden" />
+      </header>
+      <div class="page-scroll">
+        <div class="card">
+          <div class="explore-map-box">
+            <div id="exploreMap"></div>
+          </div>
+          <div class="slider-row">
+            <span>Distancia objetivo</span>
+            <span id="targetKmLabel">4,0 km</span>
+          </div>
+          <input id="targetKmSlider" type="range" min="2" max="15" step="0.5" value="4" />
+          <label class="switch-row">
+            <span>Buscar parques y miradores cercanos (Overpass)</span>
+            <input id="overpassToggle" type="checkbox" checked />
+          </label>
+          <button id="generateRouteBtn" class="btn btn-primary" type="button">Generar ruta por calles OSM</button>
+          <div id="exploreStatus" class="muted">Usa tu ubicación actual para trazar un bucle peatonal real por OpenStreetMap.</div>
+        </div>
+
+        <div id="routeResultCard" class="card hidden">
+          <h2 id="routeTitle" class="card-title">Ruta circular OSM</h2>
+          <div id="routeMeta" class="muted"></div>
+          <div class="eta-grid">
+            <div class="eta-pill">Entreno<strong id="etaSpeed">--</strong></div>
+            <div class="eta-pill">Zona 2<strong id="etaFat">--</strong></div>
+            <div class="eta-pill">Relax<strong id="etaRelax">--</strong></div>
+          </div>
+          <div id="poiList" class="poi-list"></div>
+          <div class="controls-row">
+            <button id="followRouteBtn" class="btn btn-accent" type="button" style="flex:1">Seguir esta ruta</button>
+            <button id="exportPlannedGpxBtn" class="btn btn-secondary" type="button">GPX</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: VISTA AR -->
+    <section id="tab-ar" class="tab-panel" aria-label="Vista AR">
+      <div class="ar-stage">
+        <video id="arVideo" autoplay playsinline muted></video>
+        <div id="arOverlay"></div>
+
+        <div class="ar-hud-top">
+          <span id="arCompassPill" class="ar-pill">Brújula: --°</span>
+          <span id="arCountPill" class="ar-pill">0 puntos</span>
+        </div>
+
+        <div id="arOffscreenPill" class="ar-offscreen hidden"></div>
+
+        <div id="arPrompt" class="ar-center-prompt">
+          <img src="../assets/ic_caminata.png" alt="" width="56" height="56" style="border-radius:14px" />
+          <strong style="font-size:1.05rem">Vista AR en calle</strong>
+          <p style="margin:0;max-width:30ch;font-size:0.86rem;opacity:0.88">
+            En iPhone es necesario tu toque para activar la cámara y el permiso de brújula de Safari.
+          </p>
+          <button id="enableArBtn" class="btn btn-primary" type="button" style="flex:none;padding:11px 22px">
+            Activar cámara y brújula
+          </button>
+          <span id="arErrorText" style="font-size:0.8rem;color:#ffcc80"></span>
+        </div>
+
+        <div class="ar-hud-bottom">
+          <button class="chip ar-radius-btn" data-radius="500" type="button">500 m</button>
+          <button class="chip ar-radius-btn active" data-radius="1500" type="button">1,5 km</button>
+          <button class="chip ar-radius-btn" data-radius="3000" type="button">3 km</button>
+          <button id="arRefreshPoisBtn" class="chip" type="button">Actualizar</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: HISTORIAL -->
+    <section id="tab-history" class="tab-panel" aria-label="Historial y ajustes">
+      <header class="page-header">
+        <h1>Historial</h1>
+        <span id="historyCount" class="muted">0 sesiones</span>
+      </header>
+      <div class="page-scroll">
+        <div id="historyList" style="display:flex;flex-direction:column;gap:10px"></div>
+
+        <div class="card">
+          <h2 class="card-title">Ajustes</h2>
+          <label class="switch-row">
+            <span>Tema oscuro</span>
+            <input id="themeDarkToggle" type="checkbox" />
+          </label>
+          <label class="switch-row">
+            <span>Auto-pausa en semáforos</span>
+            <input id="autoPauseToggleHist" type="checkbox" checked />
+          </label>
+          <div class="field">
+            <label for="voiceSelectHist">Voz es-ES</label>
+            <select id="voiceSelectHist"></select>
+          </div>
+          <div class="controls-row">
+            <button id="testVoiceHistBtn" class="btn btn-secondary btn-sm" type="button">Probar voz</button>
+            <a class="btn btn-secondary btn-sm" href="../">Página principal</a>
+          </div>
+          <p class="muted" style="margin:0">
+            <strong>Nota iPhone/PWA:</strong> tus sesiones se guardan en el almacenamiento local del navegador. Mantén la pantalla encendida durante la caminata para que iOS no pause el GPS. La lectura Bluetooth (BLE) de pulso no está disponible en Safari.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="Secciones de la app">
+      <button class="nav-item active" data-tab="walk" type="button">
+        <span class="nav-icon">🚶</span>
+        <span>Caminar</span>
+      </button>
+      <button class="nav-item" data-tab="explore" type="button">
+        <span class="nav-icon">🗺️</span>
+        <span>Explorar</span>
+      </button>
+      <button class="nav-item" data-tab="ar" type="button">
+        <span class="nav-icon">📷</span>
+        <span>Vista AR</span>
+      </button>
+      <button class="nav-item" data-tab="history" type="button">
+        <span class="nav-icon">📊</span>
+        <span>Historial</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Safety Check-in Modal -->
+  <div id="sosModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sosTitle">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h2 id="sosTitle">Check-in / Seguridad</h2>
+        <button id="closeSosBtn" class="btn btn-secondary btn-sm" type="button">Cerrar</button>
+      </div>
+      <label class="switch-row">
+        <span><strong>Modo emergencia SOS</strong></span>
+        <input id="sosUrgentToggle" type="checkbox" />
+      </label>
+      <div id="sosPreview" class="coords-box">Obteniendo coordenadas…</div>
+      <div class="controls-row">
+        <a id="sosWhatsappBtn" class="btn btn-primary" href="#" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+        <a id="sosSmsBtn" class="btn btn-accent" href="#">SMS</a>
+      </div>
+      <div class="controls-row">
+        <button id="sosShareBtn" class="btn btn-secondary" type="button" style="flex:1">Compartir</button>
+        <button id="sosCopyBtn" class="btn btn-secondary" type="button" style="flex:1">Copiar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin="anonymous"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
