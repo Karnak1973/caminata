@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Caminata</string>
+    <string name="notif_channel_tracking_name">Seguimiento de caminata</string>
+    <string name="notif_channel_tracking_desc">Muestra métricas en vivo y controles mientras registras una sesión</string>
+</resources>
